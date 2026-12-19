@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './api';
-import { db,initialize } from './hotel';
+import { db,initialize,seedDemoAccounts } from './hotel';
 
 function detectLanUrls(port:number){
   const list=Object.entries(os.networkInterfaces()).flatMap(([name,addrs])=>
@@ -23,6 +23,7 @@ function detectLanUrls(port:number){
 
 async function main(){
   await initialize();
+  if(process.env.DATABASE_URL?.startsWith('file:')) await seedDemoAccounts();
   const port=Number(process.env.BACKEND_PORT || 4000);
   const host=process.env.HOTEL_HOST||'0.0.0.0';
   const url='http://127.0.0.1:'+port;
