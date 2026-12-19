@@ -1,6 +1,7 @@
 import express, {Request,Response,NextFunction} from 'express';
 import { Prisma } from '@prisma/client';
 import { createHash,randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import bcrypt from 'bcryptjs';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem} from './hotel';
+import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem,DEFAULT_BANK,buildVietQrPayload,VOUCHERS} from './hotel';
 
 function localInterfaces(port:number) {
   const list=Object.entries(os.networkInterfaces()).flatMap(([iface,addrs])=>
@@ -87,16 +88,31 @@ async function snapshot(user:Identity) {
       select:{paymentType:true,amount:true,paidAt:true,booking:{select:{bookingCode:true}},metadata:true},
       orderBy:{paidAt:'desc'}
     }):[];
-    return {user,staff,workHistory,receipts:receipts.map(p=>({amount:p.amount,paidAt:p.paidAt,code:p.booking.bookingCode,
-      kind:p.paymentType,method:(p.metadata as Prisma.JsonObject|null)?.method})),settings:{name:hotel.name,checkIn:hotel.checkInTime,checkOut:hotel.checkOutTime},
-      types:types.map(t=>({id:t.id,price:t.baseRateDaily,capacity:t.maxGuests})),
+    const bankCfg = (hotel.settings && typeof hotel.settings === 'object' && !Array.isArray(hotel.settings))
+      ? hotel.settings as Record<string,unknown> : {};
+    return {user,staff,workHistory,vouchers:Object.entries(VOUCHERS).map(([code,v])=>({code,...v})),
+      receipts:receipts.map(p=>({amount:p.amount,paidAt:p.paidAt,code:p.booking.bookingCode,
+      kind:p.paymentType,method:(p.metadata as Prisma.JsonObject|null)?.method})),
+      settings:{
+        name:hotel.name,checkIn:hotel.checkInTime,checkOut:hotel.checkOutTime,
+        address:hotel.address||'188 Đồng Khởi, Quận 1, TP. Hồ Chí Minh',
+        phone:hotel.phone||'028 3822 8899',
+        email:hotel.email||'concierge@stellarys.vn',
+        bankId:String(bankCfg.bankId||DEFAULT_BANK.bankId),
+        bankName:String(bankCfg.bankName||DEFAULT_BANK.bankName),
+        bankAccount:String(bankCfg.bankAccount||DEFAULT_BANK.bankAccount),
+        bankOwner:String(bankCfg.bankOwner||DEFAULT_BANK.bankOwner)
+      },
+      rooms:inventory.map(r=>({id:r.id,roomNumber:r.roomNumber,floor:r.floor,typeId:r.roomTypeId,status:r.status})),
+      types:types.map(t=>({id:t.id,name:t.name,price:t.baseRateDaily,capacity:t.maxGuests,area:t.area,
+        bedLabel:t.bedType,description:t.description||'',images:Array.isArray(t.images)?t.images.filter((x):x is string=>typeof x==='string'):[]})),
       roomStatus:Object.fromEntries(inventory.map(r=>[r.id,operator||assigned.includes(r)?r.status:r.status==='MAINTENANCE'?'MAINTENANCE':'EMPTY'])),
       assignments:Object.fromEntries(assigned.map(r=>[r.id,r.assignedTo])),
       cleaningNotes:Object.fromEntries(assigned.map(r=>[r.id,r.notes])),
       blocks:blocks.filter(b=>!cleaner||assigned.some(r=>r.id===b.roomId)).map(b=>({roomId:b.roomId,checkIn:dateText(b.checkIn),checkOut:dateText(b.checkOut)})),
       bookings:bookings.map(b=>({code:b.bookingCode,group:b.groupId,roomId:b.roomId,
         checkIn:dateText(b.checkIn),checkOut:dateText(b.checkOut),guests:b.guests,status:b.status,
-        guestName:b.guestName,total:b.totalAmount,depositAmount:b.depositAmount,paid:b.paidAmount,
+        guestName:b.guestName,discount:b.discountAmount||0,total:b.totalAmount,depositAmount:b.depositAmount,paid:b.paidAmount,
         charges:Array.isArray(b.extraCharges)?b.extraCharges.map(x=>({label:(x as Prisma.JsonObject).label,amount:(x as Prisma.JsonObject).amount})):[],
         payment:b.method,preferences:b.preferences,note:b.notes,arrival:b.arrival,isGuest:b.userId===user?.id,
         ...(operator?{phone:b.guestPhone,email:b.guestEmail,source:b.source,created:b.createdAt,entered:b.actualCheckIn,departed:b.actualCheckOut}:{}),
@@ -127,6 +143,42 @@ export function createApp(ownerKey:string) {
     const activeUrl=allowed.has(requested)?requested:(interfaces[0]?.url||localUrl);
     const qrSvg=await QRCode.toString(activeUrl,{type:'svg',margin:1,width:240,color:{dark:'#163f37',light:'#ffffff'}});
     return {port,localUrl,activeUrl,interfaces,dbPath:'backend/prisma/hotel.db',qrSvg};
+  }));
+  app.get('/api/qr',route(async req=>{
+    const kind=String(req.query.kind||'checkin');
+    if(kind==='vietqr') {
+      const hotel=await db.hotel.findUniqueOrThrow({where:{id:hotelId}});
+      const cfg=(hotel.settings&&typeof hotel.settings==='object'&&!Array.isArray(hotel.settings))?hotel.settings as Record<string,unknown>:{};
+      const amount=Math.max(0,Math.round(Number(req.query.amount||0)));
+      const info=String(req.query.info||'STELLARYS').slice(0,50);
+      const bankId=String(cfg.bankId||DEFAULT_BANK.bankId);
+      const bankName=String(cfg.bankName||DEFAULT_BANK.bankName);
+      const bankAccount=String(cfg.bankAccount||DEFAULT_BANK.bankAccount);
+      const bankOwner=String(cfg.bankOwner||DEFAULT_BANK.bankOwner);
+      const payload=buildVietQrPayload({bankId,accountNo:bankAccount,amount,info});
+      const svg=await QRCode.toString(payload,{type:'svg',margin:1,width:220,color:{dark:'#163f37',light:'#ffffff'}});
+      return {svg,bankId,bankName,bankAccount,bankOwner,amount,info};
+    }
+    const text=String(req.query.code||'STELLARYS').replace(/[^A-Za-z0-9\-_:/?#=. ]/g,'').slice(0,120);
+    const svg=await QRCode.toString(text,{type:'svg',margin:1,width:180,color:{dark:'#163f37',light:'#ffffff'}});
+    return {svg,text};
+  }));
+  app.post('/api/lookup',limit,route(async req=>{
+    const input=z.object({code:z.string().trim().min(4).max(32),phone:z.string().trim().min(4).max(20)}).parse(req.body);
+    const normPhone=(v:string)=>v.replace(/\D/g,'');
+    const target=normPhone(input.phone);
+    if(target.length<4) throw new Problem('Nhập ít nhất 4 số cuối của số điện thoại.');
+    const b=await db.booking.findUnique({where:{bookingCode:input.code.toUpperCase()},include:{room:{include:{roomType:true}}}});
+    if(!b||b.hotelId!==hotelId||!normPhone(b.guestPhone||'').endsWith(target))
+      throw new Problem('Không tìm thấy đơn đặt phòng khớp với mã đơn và số điện thoại.',404);
+    const checkinQr=await QRCode.toString(`STELLARYS:${b.bookingCode}`,{type:'svg',margin:1,width:170,color:{dark:'#163f37',light:'#ffffff'}});
+    return {
+      code:b.bookingCode,status:b.status,guestName:b.guestName,roomNumber:b.room.roomNumber,
+      roomType:b.room.roomType.name,checkIn:dateText(b.checkIn),checkOut:dateText(b.checkOut),
+      guests:b.guests,discount:b.discountAmount||0,total:b.totalAmount,depositAmount:b.depositAmount,
+      paid:b.paidAmount,payment:b.method,arrival:b.arrival,preferences:b.preferences,note:b.notes,
+      charges:Array.isArray(b.extraCharges)?b.extraCharges:[],checkinQr
+    };
   }));
   app.post('/api/register',limit,route(async (req,res)=>{
     const input=z.object({name,email,password,setup:z.string().optional()}).parse(req.body);
@@ -220,14 +272,80 @@ export function createApp(ownerKey:string) {
     });
   },[...managers,'housekeeping']));
   app.post('/api/settings',route(async req=>{
-    const input=z.object({name,checkIn:clock,checkOut:clock}).parse(req.body);
+    const input=z.object({
+      name,checkIn:clock,checkOut:clock,
+      address:z.string().trim().max(180).optional(),
+      phone:z.string().trim().max(40).optional(),
+      email:z.string().trim().max(120).optional(),
+      bankId:z.string().trim().max(20).optional(),
+      bankName:z.string().trim().max(60).optional(),
+      bankAccount:z.string().trim().max(40).optional(),
+      bankOwner:z.string().trim().max(80).optional()
+    }).parse(req.body);
     if(input.checkIn<=input.checkOut) throw new Problem('Giờ nhận cần muộn hơn giờ trả phòng.');
-    await db.hotel.update({where:{id:hotelId},data:{name:input.name,checkInTime:input.checkIn,checkOutTime:input.checkOut}});
+    const current=await db.hotel.findUniqueOrThrow({where:{id:hotelId}});
+    const prevSettings=(current.settings&&typeof current.settings==='object'&&!Array.isArray(current.settings))?current.settings as Record<string,unknown>:{};
+    await db.hotel.update({where:{id:hotelId},data:{
+      name:input.name,checkInTime:input.checkIn,checkOutTime:input.checkOut,
+      ...(input.address!==undefined?{address:input.address}:{}),
+      ...(input.phone!==undefined?{phone:input.phone}:{}),
+      ...(input.email!==undefined?{email:input.email}:{}),
+      settings:{
+        ...prevSettings,
+        ...(input.bankId!==undefined?{bankId:input.bankId}:{}),
+        ...(input.bankName!==undefined?{bankName:input.bankName}:{}),
+        ...(input.bankAccount!==undefined?{bankAccount:input.bankAccount}:{}),
+        ...(input.bankOwner!==undefined?{bankOwner:input.bankOwner}:{})
+      }
+    }});
   },['owner']));
   app.post('/api/rates',route(async req=>{
-    const input=z.object({type:z.enum(['single','double','family']),price:z.number().int().min(1000).max(100000000)}).parse(req.body);
+    const input=z.object({type:z.string().min(1).max(40),price:z.number().int().min(1000).max(100000000)}).parse(req.body);
     await db.roomType.update({where:{id:input.type},data:{baseRateDaily:input.price}});
   },managers));
+  app.post('/api/room-types',route(async req=>{
+    const input=z.object({
+      id:z.string().min(1).max(40),
+      name:z.string().trim().min(2).max(80),
+      price:z.number().int().min(1000).max(100000000),
+      capacity:z.number().int().min(1).max(12),
+      area:z.number().int().min(10).max(500),
+      bedLabel:z.string().trim().min(1).max(60),
+      description:z.string().trim().max(400),
+      images:z.array(z.string().trim().min(1).max(200)).max(8).optional()
+    }).parse(req.body);
+    const safeImages=(input.images||[]).filter(img=>/^ui\/images\/[A-Za-z0-9._-]+$/.test(img));
+    await db.roomType.update({where:{id:input.id},data:{
+      name:input.name,baseRateDaily:input.price,maxGuests:input.capacity,area:input.area,
+      bedType:input.bedLabel,description:input.description,
+      ...(safeImages.length?{images:safeImages}:{})
+    }});
+  },managers));
+  app.post('/api/rooms',route(async req=>{
+    const input=z.object({
+      roomNumber:z.string().trim().regex(/^[A-Za-z0-9\-]{2,12}$/),
+      floor:z.number().int().min(1).max(50),
+      typeId:z.string().min(1).max(40)
+    }).parse(req.body);
+    const id='room-'+input.roomNumber.toLowerCase();
+    await db.room.create({data:{id,hotelId,roomNumber:input.roomNumber,floor:input.floor,roomTypeId:input.typeId,status:'EMPTY'}});
+  },managers));
+  app.post('/api/rooms/delete',route(async req=>{
+    const {id}=z.object({id:z.string().min(1).max(80)}).parse(req.body);
+    const hasBookings=await db.booking.count({where:{roomId:id}});
+    if(hasBookings) throw new Problem('Không thể xóa phòng đã có lịch sử đặt phòng. Hãy chuyển sang Bảo trì nếu ngừng khai thác.',409);
+    await db.room.delete({where:{id}});
+  },managers));
+  app.get('/api/backup',(req,res,next)=>{
+    (async()=>{
+      const user=await identity(req);
+      if(!user) { res.status(401).json({error:'Hãy đăng nhập để tiếp tục.'}); return; }
+      if(user.role!=='owner') { res.status(403).json({error:'Chỉ chủ khách sạn mới được tải sao lưu.'}); return; }
+      const dbFile=path.resolve(__dirname,'../prisma/hotel.db');
+      if(!fs.existsSync(dbFile)) { res.status(404).json({error:'Không tìm thấy tệp cơ sở dữ liệu.'}); return; }
+      res.download(dbFile,`stellarys-backup-${today()}.db`);
+    })().catch(next);
+  });
   app.use('/api',(_req,res)=>{res.status(404).json({error:'Không tìm thấy API.'});});
   const root=path.resolve(__dirname,'../..');
   app.use('/ui',express.static(path.join(root,'ui'),{index:false}));

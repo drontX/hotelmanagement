@@ -9,17 +9,88 @@ export class Problem extends Error {
   constructor(message:string, public status=400) { super(message); }
 }
 
+export const VOUCHERS:Record<string,{type:'percent'|'flat';value:number;label:string}> = {
+  STELLARYS10: { type:'percent', value:10, label:'STELLARYS10 (-10%)' },
+  WELCOME200: { type:'flat', value:200000, label:'WELCOME200 (-200.000đ/phòng)' },
+  VIP15: { type:'percent', value:15, label:'VIP15 (-15%)' }
+};
+
+export const DEFAULT_BANK = {
+  bankId: '970436',
+  bankName: 'Vietcombank',
+  bankAccount: '1028394756',
+  bankOwner: 'STELLARYS HOTEL SAIGON'
+};
+
+export function crc16Ccitt(input:string) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < input.length; i++) {
+    crc ^= input.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+export function buildVietQrPayload(opts:{bankId:string;accountNo:string;amount:number;info:string}) {
+  const tlv = (id:string, val:string) => `${id}${String(val.length).padStart(2,'0')}${val}`;
+  const cleanInfo = opts.info.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 \-]/g,'').slice(0,50);
+  const accInfo = tlv('00', opts.bankId.replace(/\D/g,'').slice(0,6) || '970436') + tlv('01', opts.accountNo.replace(/\s+/g,'').slice(0,19));
+  const merchantAcc = tlv('00', 'A000000727') + tlv('01', accInfo) + tlv('02', 'QRIBFTTA');
+  const body =
+    tlv('00', '01') +
+    tlv('01', opts.amount > 0 ? '12' : '11') +
+    tlv('38', merchantAcc) +
+    tlv('53', '704') +
+    (opts.amount > 0 ? tlv('54', String(Math.round(opts.amount))) : '') +
+    tlv('58', 'VN') +
+    (cleanInfo ? tlv('62', tlv('08', cleanInfo)) : '') +
+    '6304';
+  return body + crc16Ccitt(body);
+}
+
+export function calculateRoomPricing(params:{
+  baseRate:number;nights:number;lead:number;work?:boolean;pet?:boolean;petTier?:'none'|'small'|'medium';voucher?:string;
+}) {
+  const baseSubtotal = params.nights * params.baseRate;
+  const stayRate = params.nights >= 30 ? 0.25 : params.nights >= 7 ? 0.15 : 0;
+  const workRate = params.work ? 0.10 : 0;
+  const autoRate = Math.max(stayRate, workRate);
+  const autoDiscount = Math.round(baseSubtotal * autoRate);
+  const afterAuto = baseSubtotal - autoDiscount;
+  let voucherDiscount = 0;
+  const code = (params.voucher || '').trim().toUpperCase();
+  if (code) {
+    const v = VOUCHERS[code];
+    if (!v) throw new Problem('Mã khuyến mãi không hợp lệ.');
+    voucherDiscount = v.type === 'percent' ? Math.round(afterAuto * v.value / 100) : Math.min(v.value, Math.round(afterAuto * 0.5));
+  }
+  const petRate = params.pet ? (params.petTier === 'medium' ? 300000 : params.petTier === 'small' ? 150000 : 0) : 0;
+  const petSurcharge = petRate * params.nights;
+  const discountAmount = autoDiscount + voucherDiscount;
+  const totalAmount = Math.max(0, baseSubtotal - discountAmount + petSurcharge);
+  const depositAmount = params.lead >= 7 * day ? Math.round(totalAmount * 0.2) : 0;
+  return { baseSubtotal, autoRate, autoDiscount, voucherDiscount, petSurcharge, discountAmount, totalAmount, depositAmount, voucherCode: code };
+}
+
 export async function initialize() {
   if (await db.hotel.findUnique({where:{id:hotelId}})) return;
   const {hotelRooms,hotelRoomTypes} = require('../../ui/rooms.js');
   const names:Record<string,string> = {single:'Deluxe Garden',double:'Premier Pool View',family:'Stellarys Suite'};
+  const defaultImages:Record<string,string[]> = {
+    single:['ui/images/garden.png','ui/images/resort.png','ui/images/pool.png'],
+    double:['ui/images/pool.png','ui/images/resort.png','ui/images/garden.png'],
+    family:['ui/images/suite.png','ui/images/pool.png','ui/images/resort.png','ui/images/garden.png']
+  };
   await db.$transaction(async tx=>{
-    await tx.hotel.create({data:{id:hotelId,slug:hotelId,name:'Stellarys Hotel',address:'TP. Hồ Chí Minh'}});
+    await tx.hotel.create({data:{id:hotelId,slug:hotelId,name:'Stellarys Hotel',
+      address:'188 Đồng Khởi, Quận 1, TP. Hồ Chí Minh',phone:'028 3822 8899',email:'concierge@stellarys.vn',
+      settings:DEFAULT_BANK}});
     for(const [id,name] of Object.entries(names)) {
       const type = hotelRoomTypes[id];
       await tx.roomType.create({data:{hotelId,id,code:id,name,baseRateDaily:type.price,
         weekendRate:type.price,holidayRate:type.price,baseRateHourly:0,area:type.area,
-        maxGuests:type.capacity,bedType:type.bedLabel,description:type.description}});
+        maxGuests:type.capacity,bedType:type.bedLabel,description:type.description,
+        images:defaultImages[id]||[]}});
     }
     await tx.room.createMany({data:hotelRooms.map((r:{id:string,roomNumber:string,floor:number,typeId:string})=>({
       hotelId,id:r.id,roomNumber:r.roomNumber,floor:r.floor,roomTypeId:r.typeId
@@ -42,12 +113,14 @@ export const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const date = z.string().date();
 const note = z.string().trim().max(250).optional();
 export const order = z.object({
-  type:z.enum(['single','double','family']),checkIn:date,checkOut:date,
+  type:z.string().min(1).max(40),checkIn:date,checkOut:date,
   adult:z.number().int().min(1).max(24),baby:z.number().int().min(0).max(24),
   child:z.number().int().min(0).max(24),quantity:z.number().int().min(1).max(6),
   name:z.string().trim().min(1).max(100),visitor:z.string().trim().min(1).max(100).optional(),
   phone:z.string().trim().regex(/^\+?[0-9 ]{8,18}$/).refine(s=>s.replace(/\D/g,'').length>=8),
   email:z.string().trim().email().max(254).optional(),arrival:clock,note,company:note,pets:note,
+  work:z.boolean().optional(),pet:z.boolean().optional(),petTier:z.enum(['none','small','medium']).optional(),
+  voucher:z.string().trim().max(32).optional(),
   roomId:z.string().max(80).optional(),
   payment:z.enum(['Thanh toán tại khách sạn','Chuyển khoản ngân hàng','Thẻ thanh toán']),
   quotedTotal:z.number().int().positive(),quotedDeposit:z.number().int().nonnegative()
@@ -56,7 +129,8 @@ export const order = z.object({
 export async function reserve(tx:Tx,userId:string,staff:boolean,input:z.infer<typeof order>) {
   if(!staff && !input.email) throw new Problem('Vui lòng nhập email đặt phòng.');
   const hotel = await tx.hotel.findUniqueOrThrow({where:{id:hotelId}});
-  const type = await tx.roomType.findUniqueOrThrow({where:{id:input.type}});
+  const type = await tx.roomType.findFirst({where:{id:input.type,hotelId}});
+  if(!type) throw new Problem('Hạng phòng không tồn tại.',404);
   const checkIn = new Date(input.checkIn), checkOut = new Date(input.checkOut);
   const lead = Date.parse(input.checkIn+'T'+hotel.checkInTime+'+07:00')-Date.now();
   const nights = (+checkOut- +checkIn)/day;
@@ -65,8 +139,10 @@ export async function reserve(tx:Tx,userId:string,staff:boolean,input:z.infer<ty
   if(nights<1 || nights>30 || lead>31*day || (staff?input.checkIn<today():lead<day))
     throw new Problem('Ngày lưu trú không hợp lệ. Vui lòng kiểm tra lại thời gian đặt phòng.');
   if(input.adult<quantity || people>quantity*type.maxGuests) throw new Problem('Số khách không phù hợp với sức chứa.');
-  const totalAmount = nights*type.baseRateDaily;
-  const depositAmount = lead>=7*day?Math.round(totalAmount*0.2):0;
+  const pricing = calculateRoomPricing({
+    baseRate:type.baseRateDaily,nights,lead,work:input.work,pet:input.pet,petTier:input.petTier,voucher:input.voucher
+  });
+  const {totalAmount,depositAmount,discountAmount} = pricing;
   if(totalAmount*quantity!==input.quotedTotal || depositAmount*quantity!==input.quotedDeposit)
     throw new Problem('Giá phòng đã thay đổi. Hãy tải lại trang trước khi đặt.',409);
   if(input.roomId && (!staff || quantity!==1)) throw new Problem('Không thể chọn phòng cụ thể.',403);
@@ -76,13 +152,18 @@ export async function reserve(tx:Tx,userId:string,staff:boolean,input:z.infer<ty
   },orderBy:{roomNumber:'asc'},take:quantity});
   if(available.length<quantity) throw new Problem('Không còn đủ phòng trống. Hãy chọn lại ngày hoặc hạng phòng.',409);
   const groupId=randomUUID();
-  const preferences=[input.company,input.pets,`${input.adult} người lớn · ${input.baby} trẻ dưới 6 tuổi · ${input.child} trẻ 6–11 tuổi · ${quantity} phòng`].filter(Boolean).join(' · ');
+  const discountNote = [
+    pricing.autoRate?`Ưu đãi ${Math.round(pricing.autoRate*100)}%`:'',
+    pricing.voucherCode?`Voucher ${pricing.voucherCode}`:'',
+    pricing.petSurcharge?`Phụ phí thú cưng +${pricing.petSurcharge.toLocaleString('vi-VN')}đ`:''
+  ].filter(Boolean).join(' · ');
+  const preferences=[input.company,input.pets,discountNote,`${input.adult} người lớn · ${input.baby} trẻ dưới 6 tuổi · ${input.child} trẻ 6–11 tuổi · ${quantity} phòng`].filter(Boolean).join(' · ');
   for(const [i,room] of available.entries()){
     await tx.booking.create({data:{hotelId,roomId:room.id,groupId,userId,
       bookingCode:'ST-'+randomUUID().slice(0,8).toUpperCase(),checkIn,checkOut,
       guestName:input.visitor||input.name,guestPhone:input.phone,guestEmail:input.email,
       guests:Math.floor(people/quantity)+Number(i<people%quantity),
-      totalAmount,depositAmount,roomRate:type.baseRateDaily,notes:input.note,preferences,
+      discountAmount,totalAmount,depositAmount,roomRate:type.baseRateDaily,notes:input.note,preferences,
       arrival:input.arrival,method:input.payment,source:staff?'WALK_IN':'WEBSITE'}});
   }
   return {groupId};

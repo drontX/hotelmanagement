@@ -125,6 +125,56 @@ window.createHotelOps = function(ctx) {
     };
   }
 
+  function calendar() {
+    const startDate = ui.calStart || today;
+    const days = Array.from({length: 14}, (_, i) => {
+      const d = new Date(Date.parse(startDate + 'T00:00:00Z') + i * 86400000);
+      const iso = d.toISOString().slice(0, 10);
+      return {
+        iso,
+        dow: d.toLocaleDateString('vi-VN', {weekday: 'short', timeZone: 'UTC'}),
+        day: iso.slice(8, 10) + '/' + iso.slice(5, 7)
+      };
+    });
+    const prevStart = new Date(Date.parse(startDate + 'T00:00:00Z') - 7 * 86400000).toISOString().slice(0, 10);
+    const nextStart = new Date(Date.parse(startDate + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10);
+    const activeBookings = bookings.filter(b => b.status === 'PENDING' || b.status === 'CHECKED_IN');
+    const rowsHtml = assigned.map(room => {
+      const cells = days.map(d => {
+        const hit = activeBookings.find(b => b.roomId === room.id && b.checkIn <= d.iso && b.checkOut > d.iso);
+        if (hit) {
+          const isStart = hit.checkIn === d.iso || d.iso === startDate;
+          return `<td class="cal-cell cal-${hit.status}" title="${esc(hit.code)} · ${esc(hit.guestName)} (${displayDate(hit.checkIn)} – ${displayDate(hit.checkOut)})">
+            <button type="button" class="cal-bar ${hit.status}" data-op="booking:${esc(hit.code)}">${isStart ? esc(hit.guestName.split(' ').slice(-2).join(' ')) : '·'}</button>
+          </td>`;
+        }
+        const maint = roomStatus(room) === 'MAINTENANCE' && d.iso === today;
+        return `<td class="cal-cell${maint ? ' cal-MAINTENANCE' : ''}">${maint ? '<span class="cal-maint">Bảo trì</span>' : (!cleaner && d.iso >= today ? `<button type="button" class="cal-empty" data-op="new:${room.id}" aria-label="Đặt phòng ${room.roomNumber}"></button>` : '')}</td>`;
+      }).join('');
+      return `<tr><th scope="row" class="cal-room"><b>${esc(room.roomNumber)}</b><small>${esc(roomTypes[room.typeId]?.name || room.typeId)}</small></th>${cells}</tr>`;
+    }).join('');
+    return `<div class="between op-tools">
+      <div class="inline">
+        ${btn('cal:' + prevStart, '← 7 ngày trước')}
+        ${btn('cal:' + today, 'Hôm nay', startDate === today ? 'gold' : 'outline')}
+        ${btn('cal:' + nextStart, '7 ngày sau →')}
+      </div>
+      <div class="inline cal-legend">
+        <span class="status-badge PENDING">Chờ nhận</span>
+        <span class="status-badge CHECKED_IN">Đang ở</span>
+        <span class="status-badge MAINTENANCE">Bảo trì</span>
+      </div>
+    </div>
+    <div class="operations-panel cal-panel">
+      <div class="cal-scroll">
+        <table class="cal-table">
+          <thead><tr><th class="cal-room">Phòng</th>${days.map(d => `<th class="${d.iso === today ? 'cal-today' : ''}"><span>${d.dow}</span><b>${d.day}</b></th>`).join('')}</tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+
   function tasks(){
     const jobs=assigned.filter(pending).sort((a,b)=>Number(due(b))-Number(due(a))||a.floor-b.floor);
     const urgent=jobs.filter(due);
@@ -225,7 +275,7 @@ window.createHotelOps = function(ctx) {
       ${waiting&&!canEnter?hint(roomStatus(r)!=='EMPTY'?'Phòng chưa sẵn sàng. Kiểm tra buồng phòng hoặc đổi phòng.':'Chưa đến ngày nhận hoặc đơn đã quá hạn.'):''}
       ${staying||canEnter?btn('process:'+code,staying?'Trả phòng':'Nhận phòng','gold'):''}
       ${waiting&&!b.paid?btn('cancel:'+code,'Hủy đặt phòng','text-button'):''}
-      ${b.status==='CHECKED_OUT'?btn('print','In phiếu thanh toán'):''}
+      ${btn('receipt:'+code,'In phiếu / Hóa đơn QR','outline')}
     </div>`);
     if($('#move-room')) $('#move-room').onsubmit=e=>{
       e.preventDefault();
@@ -258,6 +308,8 @@ window.createHotelOps = function(ctx) {
       case 'arrivals': case 'departures': ctx.setDesk(op==='arrivals'?'PENDING':'CHECKED_IN');return openPage('desk');
       case 'csv': return csv();
       case 'print': return window.print();
+      case 'receipt': return ctx.printReceipt?.(id);
+      case 'cal': ui.calStart=id; return rerender();
       case 'bulk': {
         const filter=$('#bulk-floor').value, worker=$('#bulk-worker').value;
         const form=$('#cleaning-assignments');
@@ -272,5 +324,5 @@ window.createHotelOps = function(ctx) {
     return `<div class="op-tools"><div class="inline"><select id="bulk-floor" aria-label="Chọn tầng"><option value="">Toàn khách sạn</option>${[...new Set(rooms.map(r=>r.floor))].map(n=>`<option value="${n}">Tầng ${n}</option>`).join('')}</select>
     <select id="bulk-worker" aria-label="Người phụ trách"><option value="">Bỏ phân công</option>${Object.entries(housekeepers).map(([id,name])=>`<option value="${id}">${esc(name)}</option>`).join('')}</select>${btn('bulk','Chọn theo tầng')}</div><small id="bulk-help">Có thể điều chỉnh từng phòng trước khi lưu.</small></div>`;
   }
-  return {handle,shift,board,tasks,reports,bulk,payments,statusStrip,btn};
+  return {handle,shift,board,calendar,tasks,reports,bulk,payments,statusStrip,btn};
 };
