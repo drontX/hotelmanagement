@@ -1,34 +1,43 @@
-# Hệ Thống Quản Lý Khách Sạn — Starystal Hotel
+# Stellarys Hotel
 
-## Chạy bản giao diện hiện tại
+## Chạy website và API trên máy tính
 
-Mở **`index.html`** ở thư mục gốc bằng trình duyệt và chọn **Chọn vai trò** ở đầu trang. Bản giao diện dùng HTML, CSS và JavaScript thuần, chạy trực tiếp từ file với dữ liệu mẫu. Các thư mục `backend`, `frontend` và `admin` chứa mã nguồn cho hướng tích hợp sau này.
+Dùng Node.js 22 và npm. Tại thư mục gốc, chạy `npm install` nếu chưa cài thư viện, rồi chạy `npm start`. Mở [Stellarys](http://127.0.0.1:4000). Lệnh này đồng bộ schema SQLite và khởi động Express phục vụ cả giao diện `index.html`, thư mục `ui` và API. Dùng Ctrl+C để dừng phiên chạy trong terminal. Mở file HTML trực tiếp sẽ chuyển đến máy chủ mặc định.
 
-| Vai trò | Quyền trên giao diện mẫu |
-| --- | --- |
-| Guest | Xem phòng, tạo và hủy đặt phòng mẫu ở cổng khách |
-| Receptionist · Tiếp tân | Đặt phòng, nhận phòng, trả phòng và theo dõi trạng thái phòng |
-| Housekeeping · Nhân viên vệ sinh | Xem sơ đồ và cập nhật tác vụ của các phòng được giao |
-| Manager | Phân công vệ sinh theo phòng, theo dõi vận hành và xem báo cáo |
-| Owner / Admin | Các màn hình quản trị, gồm nhân sự và cấu hình |
+- Khi chưa có chủ khách sạn, mở **`backend/.owner-setup.html`** trên máy chủ và bấm liên kết để tự đặt email và mật khẩu. Giữ tệp này riêng tư. Liên kết chỉ dùng được khi chưa có chủ và sẽ thay đổi sau mỗi lần khởi động máy chủ.
+- Đăng ký thông thường chỉ tạo tài khoản khách. Chủ khách sạn mở **Nhân sự** để tạo hoặc khóa tài khoản lễ tân, quản lý và nhân viên vệ sinh. Người dùng đổi mật khẩu tại **Đơn của tôi** hoặc thanh bên vận hành.
+- Các tab cùng trình duyệt dùng chung phiên. Để thử nhiều tài khoản cùng lúc, dùng các hồ sơ trình duyệt riêng. Dữ liệu được kiểm tra lại sau mỗi 5 giây khi tab hoạt động. Nếu đang chỉnh biểu mẫu, lưu hoặc tải lại để xem dữ liệu mới.
+- SQLite lưu tại `backend/prisma/hotel.db`. Dừng máy chủ trước khi sao lưu tệp này. Không đưa cơ sở dữ liệu hoặc liên kết thiết lập lên Git. Dữ liệu mẫu từ localStorage không được tự động nhập.
+- Máy chủ mặc định chỉ lắng nghe trên máy này. Bản cục bộ chưa được cấu hình tên miền, HTTPS hoặc dịch vụ email. Khi triển khai cần thiết lập HTTPS và cookie bảo mật, cấu hình nguồn truy cập và sao lưu.
 
-Đặt phòng mẫu xuất hiện trong danh sách vận hành trên cùng trình duyệt. Thao tác nhận phòng, trả phòng và hoàn tất dọn phòng cập nhật sơ đồ phòng. Dữ liệu và vai trò mẫu được lưu trong bộ nhớ của trình duyệt. Ảnh minh họa được lưu trong `ui/images`. Nguồn ảnh gồm [ảnh bìa](https://images.unsplash.com/photo-1590490360182-c33d57733427), [phòng đôi](https://images.unsplash.com/photo-1631049307264-da0ec9d70304), [phòng đơn của Erik Mclean](https://www.pexels.com/photo/single-bed-in-room-9899861/) và [phòng gia đình của Quang Nguyen Vinh](https://www.pexels.com/photo/hotel-double-room-14021931/).
+Nếu quên mật khẩu, sau khi xác minh danh tính, người vận hành máy chủ có thể chạy `npm run reset:password -- email@example.com` từ thư mục gốc. Lệnh hiển thị mật khẩu mới một lần và vô hiệu hóa các phiên cũ. Người nhận nên đổi ngay mật khẩu sau khi đăng nhập.
 
-Quản lý chọn nhân viên phụ trách từng phòng trong mục **Phân công vệ sinh**. Khi tiếp tân trả phòng, phòng chuyển sang **Cần dọn** và hiện trong mục **Buồng phòng** của người được phân công. Nhân viên vệ sinh cập nhật công việc thành **Đang dọn** hoặc **Đã dọn**. Khi lưu **Đã dọn**, phòng chuyển về **Trống** và tiếp tân có thể nhận khách mới.
+## Luồng vận hành
 
-Có thể mở cùng file HTML trong nhiều tab của một trình duyệt để chọn các tài khoản mẫu khác nhau và xem thông báo bàn giao giữa các tab.
+Khách chọn ngày cách hiện tại từ 24 giờ đến 31 ngày theo giờ Việt Nam. Thời gian ở từ 1 đến 30 đêm. Lễ tân và quản lý có thể tạo đơn cho hôm nay. Khi đặt nhiều phòng, mỗi phòng có mã riêng. Máy chủ kiểm tra giá và lịch trống trước khi lưu cả nhóm. Khách xem và hủy đơn của mình khi chưa nhận phòng và chưa thu tiền.
 
-### Phòng và giá mẫu tại TP. Hồ Chí Minh
+Giá ban đầu theo `ui/rooms.js`. Chủ và quản lý thay đổi giá tại **Giá phòng**. Giá mới chỉ áp dụng cho đơn mới. Các mức ưu đãi, phụ phí và hoàn tiền trong trang chính sách là đề xuất, chưa tự động tính vào hóa đơn.
 
-| Loại phòng | Số lượng | Bố trí | Giá mỗi đêm |
-| --- | ---: | --- | ---: |
-| Phòng đơn | 15 | 1 giường đơn, khu vệ sinh và tắm chung | 590.000 ₫ |
-| Phòng đôi | 10 | 1 giường đôi, khu vệ sinh và tắm chung | 890.000 ₫ |
-| Phòng gia đình | 5 | 2 giường đôi, nhà vệ sinh và phòng tắm tách riêng | 1.390.000 ₫ |
+Đặt trước từ 7 ngày cần cọc 20%. **Nhận / trả phòng** cho phép xác nhận đã thu cọc và phần còn lại khi nhận phòng. Phương thức khách chọn là yêu cầu thanh toán tại khách sạn. Website không trực tiếp trừ tiền thẻ hay tự xác minh chuyển khoản. Chỉ xác nhận sau khi thực nhận tiền. Doanh thu tính theo ngày trả phòng thực tế. Liên hệ lễ tân để xử lý các đơn đã thu tiền cần thay đổi.
 
-Sáu tầng có 5 phòng mỗi tầng. Tầng 1–5 có 2 phòng đơn, 2 phòng đôi, 1 phòng gia đình. Tầng 6 có 5 phòng đơn. Chọn **Xem sơ đồ phòng** để xem bản bố trí HTML/CSS và chi phí kỳ nghỉ.
+## Bàn giao giữa các vai trò
 
-Thời gian đặt trước tính đến giờ nhận phòng tại TP.HCM. Từ 24 giờ đến dưới 7 ngày, khách thanh toán đủ khi nhận phòng. Từ 7 đến 31 ngày, khách cọc mẫu 20% và thanh toán mẫu phần còn lại khi nhận phòng. Giá mẫu tính theo số đêm và các thao tác thanh toán được mô phỏng trên giao diện.
+1. **Quản lý** mở **Phân công vệ sinh**, chọn tầng và nhân viên, bấm **Chọn theo tầng**, điều chỉnh từng phòng nếu cần rồi bấm **Lưu phân công**.
+2. **Lễ tân** kiểm tra phòng trước khi nhận khách. Có thể đổi sang phòng trống cùng hạng trước khi nhận. Trong thời gian lưu trú, nhập từng dịch vụ phát sinh. Khi trả phòng, kiểm tra các khoản đã thu, thu số tiền còn thiếu và in phiếu nếu cần.
+3. **Buồng phòng** mở **Việc của tôi**. Phòng vừa trả chuyển sang **Cần dọn**. Ưu tiên phòng sắp đón khách, cập nhật tiến độ và ghi chú. Nếu phòng hỏng, chọn **Báo hỏng**. Sau khi quản lý hoặc chủ xác nhận đã sửa, cần dọn phòng trước khi nhận khách.
+4. **Chủ khách sạn** đối chiếu **Sổ thu** với **Báo cáo**. Thực thu tính theo ngày nhận tiền, gồm cả cọc. Doanh thu tính theo ngày khách trả phòng, gồm tiền phòng và dịch vụ. Vì vậy hai số có thể khác nhau trong cùng tháng.
+
+## Kiểm tra
+
+- `npm run build:backend` biên dịch TypeScript sau khi khởi tạo Prisma SQLite.
+- `npm run test:backend` chạy kiểm thử API trên cơ sở dữ liệu thử riêng.
+- `GET /api/state` trả dữ liệu theo phiên. Các lệnh POST dùng JSON, cookie phiên và header `X-Stellarys: 1`. Xem các tuyến tại `backend/src/api.ts` và nghiệp vụ tại `backend/src/hotel.ts`.
+
+Ảnh và cờ lấy từ [Figma Stellarys](https://www.figma.com/design/Bin2bNq5P4Xv38NBaDWj4a/Untitled?node-id=0-1). Phông Inter và giấy phép nằm trong `ui/fonts`.
+
+---
+
+**Tài liệu kiến trúc cũ bên dưới mô tả kế hoạch mở rộng.** Các hướng dẫn Next.js, Docker, PostgreSQL, Redis và tích hợp thanh toán bên dưới thuộc kiến trúc dự kiến. Dùng hướng dẫn ở đầu trang cho phiên bản Stellarys đang chạy.
 
 ## Phạm vi và thiết kế dự kiến
 

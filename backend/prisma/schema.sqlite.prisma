@@ -24,6 +24,7 @@ model User {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
+  sessions       WebSession[]
   bookings       Booking[]
   staff          Staff?
   pointHistories PointHistory[]
@@ -43,7 +44,7 @@ model Hotel {
   starRating   Int           @default(5)
   checkInTime  String        @default("14:00")
   checkOutTime String        @default("12:00")
-  settings     Json          @default("{}")
+  settings     Json          @default(dbgenerated("'{}'"))
   isActive     Boolean       @default(true)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
@@ -69,8 +70,8 @@ model RoomType {
   maxGuests      Int      @default(2)
   area           Int      @default(30)
   bedType        String   @default("King")
-  amenities      Json     @default("[]")
-  images         Json     @default("[]")
+  amenities      Json     @default(dbgenerated("'[]'"))
+  images         Json     @default(dbgenerated("'[]'"))
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -80,6 +81,7 @@ model RoomType {
 }
 
 model Room {
+  assignedTo          String?
   id                  String               @id @default(uuid())
   hotelId             String
   hotel               Hotel                @relation(fields: [hotelId], references: [id], onDelete: Cascade)
@@ -99,6 +101,10 @@ model Room {
 }
 
 model Booking {
+  groupId             String?
+  arrival             String?
+  preferences         String?
+  method              String?
   id                  String               @id @default(uuid())
   bookingCode         String               @unique
   hotelId             String
@@ -122,7 +128,7 @@ model Booking {
   status              String               @default("PENDING")
   source              String               @default("WEBSITE")
   roomRate            Float
-  extraCharges        Json                 @default("[]")
+  extraCharges        Json                 @default(dbgenerated("'[]'"))
   discountAmount      Float                @default(0)
   redeemedPoints      Int                  @default(0)
   taxAmount           Float                @default(0)
@@ -173,7 +179,7 @@ model Invoice {
   subtotal         Float
   vatRate          Float    @default(0.08)
   vatAmount        Float
-  specialTaxItems  Json     @default("[]")
+  specialTaxItems  Json     @default(dbgenerated("'[]'"))
   specialTaxAmount Float    @default(0)
   discountAmount   Float    @default(0)
   totalAmount      Float
@@ -208,8 +214,8 @@ model HousekeepingReport {
   staffId          String?
   staff            Staff?    @relation(fields: [staffId], references: [id], onDelete: SetNull)
   cleaningStatus   String    @default("PENDING")
-  minibarUsed      Json      @default("[]")
-  missingItems     Json      @default("[]")
+  minibarUsed      Json      @default(dbgenerated("'[]'"))
+  missingItems     Json      @default(dbgenerated("'[]'"))
   damageNotes      String?
   extraChargeTotal Float     @default(0)
   completedAt      DateTime?
@@ -255,4 +261,12 @@ model PointHistory {
   description String
   bookingId   String?
   createdAt   DateTime @default(now())
+}
+
+model WebSession {
+  digest    String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  @@index([userId])
 }

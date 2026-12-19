@@ -4,7 +4,9 @@
   "description": "Grand Saigon Hotel Management System Backend API",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "start:local": "node local.cjs",
+    "test:hotel": "node local.cjs --test",
+    "dev": "node local.cjs",
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
@@ -13,7 +15,7 @@
     "seed": "tsx prisma/seed.ts",
     "db:local:generate": "prisma generate --schema=prisma/schema.sqlite.prisma",
     "db:local:push": "prisma db push --schema=prisma/schema.sqlite.prisma --accept-data-loss",
-    "db:local:setup": "npm run db:local:generate && npm run db:local:push && npm run seed",
+    "db:local:setup": "node local.cjs --setup",
     "channel-sync": "tsx src/workers/channel-sync.ts"
   },
   "dependencies": {

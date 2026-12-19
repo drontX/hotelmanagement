@@ -38,6 +38,8 @@ nginx/certs/*
 *.sqlite
 *.sqlite3
 *.db
+*.db-*
+backend/.owner-setup*
 *.log
 npm-debug.log*
 

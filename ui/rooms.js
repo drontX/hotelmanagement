@@ -21,8 +21,7 @@
   const previousIds = { 103: 1, 205: 2, 105: 3, 203: 4, 305: 5, 104: 6 };
   const floors = Array.from({ length: 6 }, (_, index) => index + 1);
 
-  window.hotelRoomTypes = types;
-  window.hotelRooms = floors.flatMap((floor) => {
+  const hotelRooms = floors.flatMap((floor) => {
     const layout = floor === 6 ? Array(5).fill('single') : ['single', 'single', 'double', 'double', 'family'];
     return layout.map((typeId, index) => {
       const roomNumber = `${floor}0${index + 1}`;
@@ -32,8 +31,11 @@
         roomNumber,
         floor,
         typeId,
-        status: roomNumber === '104' ? 'OCCUPIED' : roomNumber === '305' ? 'NEEDS_CLEANING' : 'EMPTY',
+        status: 'EMPTY',
       };
     });
   });
+  const data = {hotelRooms, hotelRoomTypes: types};
+  if (typeof module !== 'undefined') module.exports = data;
+  else Object.assign(window, data);
 })();

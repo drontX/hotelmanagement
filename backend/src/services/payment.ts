@@ -339,7 +339,7 @@ export async function initPayment(input: InitPaymentInput): Promise<InitPaymentR
 export async function completePayment(
   paymentIdOrTxnId: string,
   gatewayRef?: string,
-  metadata?: Record<string, unknown>
+  metadata?: import('@prisma/client').Prisma.InputJsonObject
 ) {
   const existing = await prisma.payment.findFirst({
     where: {

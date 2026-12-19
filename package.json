@@ -9,6 +9,7 @@
     "admin"
   ],
   "scripts": {
+    "start": "npm run start:local --workspace=hotel-management-backend",
     "build:shared": "npm --workspace=@hotel/shared run build",
     "dev:backend": "npm --workspace=hotel-management-backend run dev",
     "dev:frontend": "npm --workspace=hotel-management-frontend run dev",
@@ -16,7 +17,8 @@
     "build:backend": "npm --workspace=hotel-management-backend run build",
     "build:frontend": "npm --workspace=hotel-management-frontend run build",
     "build:admin": "npm --workspace=hotel-management-admin run build",
-    "test:backend": "npm --workspace=hotel-management-backend run test",
+    "test:backend": "npm --workspace=hotel-management-backend run test:hotel",
+    "reset:password": "node backend/reset-password.cjs",
     "db:local:setup": "npm --workspace=hotel-management-backend run db:local:setup"
   }
 }

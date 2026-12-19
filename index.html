@@ -3,95 +3,113 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Khám phá phòng nghỉ và trải nghiệm đặt phòng tại Starystal Hotel.">
-  <title>Starystal Hotel</title>
+  <meta name="description" content="Khám phá phòng nghỉ và trải nghiệm đặt phòng tại Stellarys Hotel.">
+  <title>Stellarys Hotel &amp; Retreat</title>
   <link rel="icon" type="image/png" sizes="96x96" href="ui/favicon.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="ui/favicon.svg">
+  <link rel="stylesheet" href="ui/fonts/inter.css">
   <link rel="stylesheet" href="ui/fonts/fonts.css">
   <link rel="stylesheet" href="ui/styles.css">
+  <link rel="stylesheet" href="ui/stellarys.css">
   <script src="ui/rooms.js" defer></script>
+  <script src="ui/stay.js" defer></script>
+  <link rel="stylesheet" href="ui/operations.css">
+  <script src="ui/operations.js" defer></script>
   <script src="ui/app.js" defer></script>
 </head>
-<body>
+<body hidden>
   <div id="guest-view">
-    <a class="skip-link" href="#trang-chu">Đến nội dung chính</a>
-    <header class="guest-header">
-      <div class="guest-wrap header-inner">
-        <a href="#trang-chu" class="brand" aria-label="Starystal Hotel, trang chủ">
-          <img class="brand-mark" src="ui/favicon.png" alt="" width="38" height="38">
-          <span class="brand-word">Starystal<small>Hotel</small></span>
-        </a>
-        <nav aria-label="Điều hướng khách">
-          <a href="#phong">Các loại phòng</a>
-          <a href="#booking-policy">Chính sách</a>
-          <a href="#tai-khoan">Đặt phòng của tôi</a>
-        </nav>
-        <a class="outline-button" href="#vai-tro">Chọn vai trò <span aria-hidden="true">↗</span></a>
-      </div>
-    </header>
-    <main id="trang-chu" tabindex="-1">
-      <section class="guest-wrap guest-hero" aria-labelledby="hero-title">
-        <div class="hero-content">
-          <h1 id="hero-title">Nghỉ tại <em>Sài Gòn</em></h1>
-          <p>Chọn phòng đơn, phòng đôi hoặc phòng gia đình cho kỳ lưu trú của bạn tại TP. Hồ Chí Minh.</p>
-          <a class="text-button hero-link" href="#phong">Xem các loại phòng <span aria-hidden="true">↓</span></a>
+    <header class="line"><div class="wrap inline" id="mast"></div></header>
+    <main class="wrap stack" id="browse">
+      <div id="welcome" hidden></div>
+      <section id="intro" aria-label="Stellarys Hotel">
+        <img src="ui/images/resort.png" alt="Hồ bơi tại Stellarys" fetchpriority="high">
+        <div class="hero-copy">
+          <small>STELLARYS HOTEL &amp; RETREAT</small>
+          <h1>Nghỉ giữa <em>Sài Gòn</em></h1>
+          <a href="#hang-phong">Khám phá phòng nghỉ</a>
         </div>
-        <img class="hero-photo" src="ui/images/hero.jpg" alt="Ảnh minh họa phòng nghỉ với ánh sáng tự nhiên" width="1500" height="1125" fetchpriority="high">
-      </section>
-      <div class="guest-wrap search-wrap" id="tim-phong">
-        <form class="guest-search" id="room-search" aria-label="Tìm phòng theo ngày lưu trú" aria-describedby="booking-policy">
-          <label><span>Ngày nhận phòng</span><input id="check-in" type="date" required></label>
-          <label><span>Ngày trả phòng</span><input id="check-out" type="date" required></label>
-          <label><span>Số lượng khách</span><select id="guest-count"><option value="1">1 khách</option><option value="2" selected>2 khách</option><option value="3">3 khách</option><option value="4">4 khách</option></select></label>
-          <button class="primary-button" type="submit">Tìm phòng <span aria-hidden="true">→</span></button>
-        </form>
-        <p class="booking-policy" id="booking-policy"><strong>Chính sách đặt phòng</strong><span>Đặt trước 24 giờ đến 31 ngày. Từ 7 ngày cần cọc 20%. Đặt gần trả toàn bộ khi nhận phòng.</span></p>
-      </div>
-      <section class="guest-wrap room-section" id="phong" aria-labelledby="rooms-title">
-        <div class="section-heading">
-          <h2 id="rooms-title">Các loại phòng</h2>
-          <div class="room-section-actions"><span>Ảnh minh họa</span><button class="text-button" id="reset-search" type="button" hidden>Xem tất cả phòng</button></div>
+        <div class="gallery">
+          <button type="button" data-slide="-1" aria-label="Ảnh trước">←</button>
+          <button type="button" data-slide="1" aria-label="Ảnh tiếp theo">→</button>
         </div>
-        <p id="search-status" class="search-status" role="status" hidden></p>
-        <div class="room-grid" id="guest-rooms"></div>
+        <div class="hero-bottom">
+          <div id="photo-label" aria-live="polite"></div>
+          <button data-do="gallery" id="all-photos">Thư viện ảnh</button>
+        </div>
       </section>
-      <section class="guest-account" id="tai-khoan" aria-labelledby="account-title">
-        <div class="guest-wrap account-layout">
-          <div class="account-intro"><h2 id="account-title">Đặt phòng của tôi</h2><p>Đặt phòng mẫu được lưu trên trình duyệt này.</p></div>
-          <div class="account-content" id="guest-account"></div>
+      <section class="stack" id="search-title"><small>Trang chủ &nbsp;/&nbsp; Phòng & hạng phòng</small><h1>Chọn phòng</h1><p></p></section>
+      <form id="room-search" class="box">
+        <input id="check-in" type="date" hidden><input id="check-out" type="date" hidden>
+        <button type="button" data-date="in" class="stay-field"></button>
+        <button type="button" data-date="out" class="stay-field"></button>
+        <button type="button" id="party" class="stay-field" data-do="guests"></button>
+        <input type="hidden" id="guest-count">
+        <button class="gold">Tìm phòng trống</button>
+      </form>
+      <div id="smart"></div>
+      <section id="listing">
+        <button type="button" class="outline" id="toggle-filters" aria-expanded="false" aria-controls="filters">Bộ lọc</button>
+        <form id="filters" class="box stack"></form>
+        <div class="stack">
+          <div class="between" id="room-title"><div><small>PHÒNG &amp; SUITE</small><h2>Phòng nghỉ</h2></div><a href="#phong" class="text-button">Xem tất cả phòng →</a></div>
+          <div class="between" id="result"><b id="result-count" role="status"></b><select id="sort" aria-label="Sắp xếp"><option value="asc">Sắp xếp: Giá tăng dần</option><option value="desc">Giá giảm dần</option></select></div>
+          <div id="guest-rooms" class="trio"></div>
+        </div>
+      </section>
+      <section id="trai-nghiem" class="hotel-guide">
+        <img src="ui/images/resort.png" loading="lazy" alt="Khoảng sân và hồ bơi nhìn ra thành phố">
+        <div id="uu-dai">
+          <small>STELLARYS HOTEL &amp; RETREAT</small>
+          <h2>Thông tin lưu trú</h2>
+          <details open><summary>Giờ nhận và trả phòng</summary><p>Nhận phòng <span id="arrival-time"></span>, trả phòng <span id="departure-time"></span>. Vui lòng mang theo giấy tờ tùy thân của từng khách.</p></details>
+          <details><summary>Đặt phòng và thanh toán</summary><p>Đặt trực tuyến trước 24 giờ đến 31 ngày. Đặt trước từ 7 ngày cần cọc 20%. Phần còn lại thanh toán tại khách sạn khi nhận phòng.</p></details>
+          <details><summary>Trẻ em và thú cưng</summary><p>Chọn số trẻ theo độ tuổi tại ngày nhận phòng. Nếu đi cùng thú cưng, vui lòng ghi rõ số lượng và cân nặng khi đặt để khách sạn xác nhận.</p></details>
+          <a class="text-button" href="#booking-policy">Xem chính sách lưu trú →</a>
         </div>
       </section>
     </main>
-    <footer class="guest-footer">
-      <div class="guest-wrap footer-inner">
-        <a href="#trang-chu" class="brand" aria-label="Starystal Hotel, trang chủ">
-          <img class="brand-mark" src="ui/favicon.png" alt="" width="38" height="38">
-          <span class="brand-word">Starystal<small>Hotel</small></span>
-        </a>
-        <a href="#vai-tro">Cổng nhân viên và quản lý <span aria-hidden="true">↗</span></a>
+    <main class="wrap stack" id="page" hidden></main>
+    <main class="wrap stack" id="policy" hidden>
+      <small>Trang chủ  /  Hỗ trợ  /  Chính sách lưu trú</small><h1>Một kỳ nghỉ rõ ràng từ trước khi đến</h1><b>Chính sách lưu trú & biểu phí</b><p>Tìm hiểu cách tính giá cho gia đình, thú cưng, chuyến công tác và kỳ nghỉ dài ngày — cùng quyền lợi khi kế hoạch thay đổi.</p>
+      <div class="warm"><h3>Bản đề xuất để khách sạn xác nhận</h3><p>Phí thú cưng, mức giảm công tác / dài hạn và tỷ lệ hoàn tiền dưới đây là phương án minh họa. Mức áp dụng cuối cùng phải hiển thị trong chi tiết giá trước khi khách xác nhận đặt phòng.</p></div>
+      <h2>01  /  Khách đi cùng</h2>
+      <div class="duo"><article class="box stack"><h3>Trẻ em & giường ngủ</h3><p>Tính tuổi tại ngày nhận phòng, không phải ngày đặt.</p><div class="rule"><b>Dưới 6 tuổi</b><p>Thường miễn phí phòng và bữa sáng nếu ngủ chung giường với bố mẹ.</p></div>
+<div class="rule"><b>Từ 6 đến 11 tuổi</b><p>Thường miễn phí ngủ chung; phụ thu ăn sáng 150.000–400.000 đ/bé/đêm tùy khách sạn 3–5 sao.</p></div>
+<div class="rule"><b>Từ 12 tuổi trở lên</b><p>Tính giá và sức chứa như người lớn.</p></div><p>Giới hạn thường là 1–2 bé/phòng. Số trẻ được miễn phí và sức chứa tối đa phải được xác nhận theo hạng phòng; giường phụ có phí riêng.</p>
+<p>Khách dưới 18 tuổi cần đi cùng người giám hộ; quy định này tách biệt với nhóm tuổi tính giá.</p></article>
+      <article class="box stack"><h3>Thú cưng & động vật hỗ trợ</h3><p>Biểu phí thú cưng đề xuất • tính theo con / đêm</p><div class="rule"><b>Nhỏ · đến 5 kg</b><p>150.000 đ/con/đêm</p></div>
+<div class="rule"><b>Vừa · trên 5–15 kg</b><p>300.000 đ/con/đêm</p></div>
+<div class="rule"><b>Lớn · trên 15 kg</b><p>Liên hệ khách sạn trước khi đặt</p></div><div class="notice"><h3>Động vật hỗ trợ: miễn phí</h3><p>Không áp dụng phụ phí thú cưng. Vui lòng thông báo trước nhu cầu hỗ trợ để khách sạn chuẩn bị.</p></div><p>Khai báo số lượng và cân nặng từng thú cưng. Chỉ xác nhận sau khi kiểm tra hạng phòng phù hợp; giữ vệ sinh và kiểm soát vật nuôi ở khu vực chung.</p></article></div>
+      <h2>02  /  Chọn loại giá phù hợp</h2><p>Đề xuất cho cùng hạng phòng và cùng ngày ở. Ưu đãi chỉ áp dụng tiền phòng, không áp dụng phụ phí.</p><div class="box stack">
+        <div class="scroll"><table><tr><td>Loại giá</td><td>Điều kiện</td><td>Ưu đãi đề xuất</td><td>Ví dụ đơn giá / đêm</td></tr>
+<tr><td>Tiêu chuẩn</td><td>1–6 đêm</td><td>Giá niêm yết</td><td>1.850.000 đ</td></tr>
+<tr><td>Công tác</td><td>Xác nhận thông tin công ty</td><td>Giảm 10%</td><td>1.665.000 đ</td></tr>
+<tr><td>Lưu trú dài hạn</td><td>7–29 đêm liên tiếp</td><td>Giảm 15%</td><td>1.572.500 đ</td></tr>
+<tr><td>Lưu trú theo tháng</td><td>Từ 30 đêm liên tiếp</td><td>Giảm 25%</td><td>1.387.500 đ</td></tr></table></div><p>Ví dụ trên dùng giá cơ sở 1.850.000 đ/đêm, chưa gồm thuế và phụ phí. Một kỳ ở 7 đêm theo giá dài hạn: 1.572.500 × 7 = 11.007.500 đ tiền phòng, tiết kiệm 1.942.500 đ.</p>
+<p>Không cộng dồn công tác với dài hạn: chọn mức giảm có lợi hơn. Công tác cần tên công ty, mã số thuế và email nhận hóa đơn. Báo giá cuối cùng phụ thuộc ngày ở và tình trạng phòng.</p>
       </div>
-    </footer>
+      <h2>03  /  Nếu bạn cần trả phòng sớm</h2><p>Phương án hoàn tiền đề xuất cho khách đã nhận phòng. Chính sách hủy trước khi nhận phòng được áp dụng riêng theo xác nhận đặt phòng.</p>
+      <div class="trio"><div class="notice stack"><b>Báo trước từ 48 giờ</b><h2>Hoàn 100%</h2><p>Tiền phòng của các đêm còn lại chưa sử dụng.</p></div><div class="warm stack"><b>Từ 24 đến dưới 48 giờ</b><h2>Hoàn 50%</h2><p>Tiền phòng của các đêm còn lại chưa sử dụng.</p></div><div class="soft stack"><b>Dưới 24 giờ / không báo</b><h2>Không hoàn</h2><p>Kể cả trường hợp trả phòng gấp mà không báo trước.</p></div></div>
+      <div class="duo box"><div><h3>Cách xác định số tiền được hoàn</h3><p>• Thời gian báo trước tính từ khi khách sạn ghi nhận yêu cầu đến giờ trả phòng sớm được đề nghị.</p>
+<p>• Chỉ tính các đêm chưa sử dụng; không hoàn đêm đã bắt đầu hoặc dịch vụ đã dùng.</p>
+<p>• Dùng đơn giá thực trả sau ưu đãi trong xác nhận; không tự truy thu ưu đãi vì trả sớm trong phương án này.</p>
+<p>• Thuế, phí và dịch vụ chưa dùng được đối soát riêng trước khi xác nhận số tiền cuối cùng.</p></div><div class="soft"><h3>Ví dụ: còn 3 đêm, báo trước 30 giờ</h3><p>Đơn giá sau ưu đãi: 1.572.500 đ/đêm</p>
+<p>3 đêm chưa ở: 4.717.500 đ</p>
+<p>Tỷ lệ hoàn: 50%</p><h3 class="green">Dự kiến hoàn: 2.358.750 đ</h3><p>Chưa gồm đối soát thuế, phí và dịch vụ. Không hoàn vượt số tiền khách đã thanh toán.</p></div></div>
+      <div class="soft stack"><h3>Gửi yêu cầu, nhận xác nhận rõ ràng</h3><div class="trio"><div><h3>1. Chọn đơn đặt phòng</h3><p>Vào “Đơn của tôi” hoặc liên hệ lễ tân; cung cấp mã đặt phòng, ngày và giờ muốn trả sớm.</p></div><div><h3>2. Xem khoản đối soát</h3><p>Khách sạn ghi nhận thời điểm báo, số đêm còn lại, tỷ lệ hoàn và khoản dịch vụ đã sử dụng.</p></div><div><h3>3. Xác nhận và nhận hoàn</h3><p>Sau khi thống nhất, nhận bảng đối soát qua email. Đề xuất hoàn về phương thức gốc trong 7–14 ngày làm việc.</p></div></div><p>Nếu chọn thanh toán tại khách sạn và chưa trả tiền: điều chỉnh số tiền phải thanh toán, không phát sinh giao dịch hoàn. Mọi biểu phí và điều kiện cần được khách sạn xác nhận trước khi công bố.</p></div><p>Cần hỗ trợ trước khi đặt? Trao đổi với lễ tân về sức chứa phòng, giường phụ, thú cưng và nhu cầu xuất hóa đơn.</p>
+    </main>
+    <footer id="foot"></footer>
   </div>
-
-  <main id="roles-view" class="portal-roles" hidden>
-    <div class="roles-panel">
-      <a class="text-button" id="roles-back" href="#trang-chu"><span aria-hidden="true">←</span> <span id="roles-back-label">Về trang khách sạn</span></a>
-      <header class="roles-heading"><h1 id="roles-title">Chọn vai trò</h1><p id="roles-description">Đăng nhập bằng tài khoản mẫu của Starystal Hotel.</p></header>
-      <div class="role-grid" id="role-options"></div>
-    </div>
-  </main>
-
+  <main id="auth" class="wrap" hidden></main>
   <div id="admin-view" class="operations" hidden>
     <aside class="operations-sidebar">
-      <a href="#vai-tro" class="brand" aria-label="Starystal Hotel, chọn vai trò">
-        <img class="brand-mark" src="ui/favicon.png" alt="" width="38" height="38">
-        <span class="brand-word">Starystal<small>Vận hành</small></span>
-      </a>
+      <a href="#trang-chu" class="logo">Stellarys</a><span id="staff-role"></span>
       <nav id="admin-nav" aria-label="Điều hướng vận hành"></nav>
-      <a class="operations-exit" href="#vai-tro"><span aria-hidden="true">←</span> Đổi vai trò</a>
+      <div class="operations-exit stack"><div id="admin-identity"></div><a href="#trang-chu">Trang khách sạn</a><button data-do="password">Đổi mật khẩu</button><button data-do="logout">Đăng xuất</button></div>
     </aside>
     <main class="operations-main">
-      <header class="operations-header"><span id="admin-hotel-name"></span><div class="operations-profile"><span id="admin-identity"></span><span class="demo-label">Dữ liệu mẫu</span></div></header>
+      <header class="operations-header"><span id="admin-hotel-name"></span><button data-do="sync" id="sync-state" title="Tải lại dữ liệu">Đã đồng bộ</button><div class="operations-profile"><a href="#trang-chu">Trang khách sạn ↗</a></div></header>
       <p id="handover-announcement" class="handover-announcement" role="status" hidden></p>
       <div class="operations-content" id="admin-content"></div>
     </main>

@@ -1,0 +1,276 @@
+/* Operations views use one server snapshot per render. No guest credentials are stored here. */
+window.createHotelOps = function(ctx) {
+  const {state,rooms,roomTypes,roomStatus,findRoom,roomLabels,bookingLabels,housekeepers,
+    dateInput,displayDate,money,escape:esc,icon,action,row,panel,popup,send,saved,badge,metrics,
+    canAccess,processReservation,rerender,ui} = ctx;
+  const $ = sel=>document.querySelector(sel);
+  const today=dateInput();
+  const manager=canAccess('assignments');
+  const cleaner=state.adminRole==='housekeeping';
+  const active=b=>['PENDING','CHECKED_IN'].includes(b.status);
+  const assigned=rooms.filter(r=>!cleaner || state.assignments[r.id]===state.housekeeperId);
+  const pending=r=>['CLEANING','NEEDS_CLEANING'].includes(roomStatus(r));
+  const due=r=>state.blocks.some(b=>b.roomId===r.id && b.checkIn===today);
+  const bookings=state.bookings;
+  const count=status=>assigned.filter(r=>roomStatus(r)===status).length;
+  const onDay=(v)=>new Date(Date.parse(v)+7*3600000).toISOString().slice(0,10);
+  const time=v=>new Date(v).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Ho_Chi_Minh'});
+  const arrivals=bookings.filter(b=>b.status==='PENDING'&&b.checkIn<=today&&b.checkOut>today);
+  const departures=bookings.filter(b=>b.status==='CHECKED_IN'&&b.checkOut<=today);
+  const go=(section,label)=>action('quan-tri/'+section,label,'text-button');
+  const btn=(key,label,cls='outline')=>`<button type="button" data-op="${key}" class="${cls}">${label}</button>`;
+  const hint=message=>`<p class="op-empty">${message}</p>`;
+  const input=(label,key,type='text',extra='')=>`<label>${label}<input type="${type}" name="${key}" ${extra}></label>`;
+  const history=()=>panel('Nhật ký buồng phòng',state.workHistory?.length?state.workHistory.slice(0,12).map(e=>
+    `<div class="log-row"><time>${time(e.createdAt)}</time><div><b>Phòng ${findRoom(e.roomId)?.roomNumber}</b><small>${esc(e.staff?.user.name||'Chủ khách sạn')} · ${esc(e.damageNotes||'Không có ghi chú')}</small></div>${badge(roomLabels[e.cleaningStatus]||e.cleaningStatus,e.cleaningStatus)}</div>`).join(''):hint('Các lần cập nhật trạng thái và ghi chú sẽ xuất hiện ở đây.'));
+
+  function payments(period) {
+    const rows=(state.receipts||[]).filter(p=>onDay(p.paidAt).startsWith(period));
+    const paid=rows.reduce((sum,p)=>sum+p.amount,0);
+    return panel(period===today?'Sổ thu hôm nay':'Sổ thu trong tháng',`<div class="between"><strong class="amount">${money(paid)}</strong><span>${rows.length} giao dịch</span></div>
+      <div class="ledger">${rows.map(p=>`<div class="log-row"><time>${time(p.paidAt)}</time><div>${btn('booking:'+p.code,p.code,'text-button')}<small>${p.kind==='DEPOSIT'?'Tiền cọc':'Thanh toán'} · ${esc(p.method)}</small></div><b>${money(p.amount)}</b></div>`).join('')||hint('Chưa ghi nhận khoản thu nào.')}</div>`);
+  }
+  function reports(){
+    const month=ui.month;
+    const closed=bookings.filter(b=>b.status==='CHECKED_OUT'&&b.closed?.startsWith(month));
+    const total=closed.reduce((s,b)=>s+b.total,0);
+    const extras=closed.flatMap(b=>b.charges||[]).reduce((s,c)=>s+c.amount,0);
+    const receipts=(state.receipts||[]).filter(p=>onDay(p.paidAt).startsWith(month)).reduce((s,p)=>s+p.amount,0);
+    const types=Object.entries(roomTypes).map(([id,t])=>{
+      const rows=closed.filter(b=>findRoom(b.roomId)?.typeId===id);
+      const sum=rows.reduce((s,b)=>s+b.total,0);
+      return `<div class="type-sales"><div class="between"><b>${esc(t.name)}</b><strong>${money(sum)}</strong></div><progress value="${sum}" max="${total||1}"></progress><small>${rows.length} đơn hoàn tất</small></div>`;
+    });
+    return `<div class="between op-tools"><label>Kỳ báo cáo　<input id="report-period" type="month" max="${today.slice(0,7)}" value="${month}"></label><div class="inline">${btn('csv','Tải CSV')}${btn('print','In báo cáo')}</div></div>
+      ${metrics({'Doanh thu đã trả phòng':money(total),'Tiền phòng':money(total-extras),'Dịch vụ phát sinh':money(extras),'Thực thu trong tháng':money(receipts)})}
+      <div class="duo">${panel('Doanh thu theo hạng phòng',types.join(''))}${payments(month)}</div>
+      <p class="op-help">Doanh thu tính theo ngày trả phòng thực tế. Thực thu tính theo thời điểm thu tiền, bao gồm tiền cọc.</p>`;
+  }
+  function csv(){
+    const data=[['Mã đơn','Phòng','Ngày trả phòng','Tiền phòng','Dịch vụ','Tổng tiền']];
+    for(const b of bookings.filter(b=>b.closed?.startsWith(ui.month))){
+      const extras=b.charges.reduce((s,c)=>s+c.amount,0);
+      data.push([b.code,findRoom(b.roomId).roomNumber,b.closed,b.total-extras,extras,b.total]);
+    }
+    const href=URL.createObjectURL(new Blob(['\ufeff'+data.map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a');
+    link.href=href;link.download='doanh-thu-'+ui.month+'.csv';link.click();
+    setTimeout(()=>URL.revokeObjectURL(href),2000);
+  }
+
+  function statusStrip(){
+    return `<div class="occupancy" aria-label="Hiện trạng phòng">${Object.entries(roomLabels).map(([k,label])=>
+      `<button class="segment ${k}" data-op="status:${k}"><span>${label}</span><strong>${count(k)}</strong></button>`).join('')}</div>`;
+  }
+  function shift(){
+    const urgent=assigned.filter(r=>pending(r)&&due(r));
+    const unassigned=rooms.filter(r=>pending(r)&&!state.assignments[r.id]);
+    const blocked=rooms.filter(r=>roomStatus(r)==='MAINTENANCE');
+    const distribution=Object.entries(housekeepers).map(([id,name])=>{
+      const list=rooms.filter(r=>state.assignments[r.id]===id);
+      return `<div class="log-row"><span class="avatar">${esc(name.slice(0,1))}</span><div><b>${esc(name)}</b><small>${list.length} phòng phụ trách</small></div><strong>${list.filter(pending).length} cần dọn</strong></div>`;
+    }).join('');
+    return `${statusStrip()}<div class="duo">
+      ${panel('Ưu tiên trong ca',`<div class="op-list">${row('Khách cần nhận phòng',btn('arrivals',arrivals.length+' đơn →','text-button'))}
+        ${row('Đến hạn trả phòng',btn('departures',departures.length+' đơn →','text-button'))}
+        ${row('Cần dọn trước khi khách đến',go('housekeeping',urgent.length+' phòng →'))}
+        ${row('Chưa giao người dọn',go('assignments',unassigned.length+' phòng →'))}
+        ${row('Đang bảo trì',btn('status:MAINTENANCE',blocked.length+' phòng →','text-button'))}</div>`)}
+      ${panel('Phân bổ công việc',(distribution||hint('Chưa có nhân viên buồng phòng.'))+go('assignments','Điều chỉnh phân công →'))}
+      </div>${panel('Phòng cần xử lý',`<div class="attention">${[...new Set([...urgent,...blocked,...unassigned])].map(r=>btn('room:'+r.id,`${r.roomNumber} · ${roomLabels[roomStatus(r)]}`)).join('')||hint('Không có phòng bảo trì, cần dọn gấp hoặc thiếu người phụ trách.')}</div>`)}
+      ${history()}`;
+  }
+
+  function roomTile(r){
+    const status=roomStatus(r);
+    const stay=bookings.find(b=>b.roomId===r.id&&b.status==='CHECKED_IN');
+    const next=bookings.find(b=>b.roomId===r.id&&b.status==='PENDING'&&b.checkIn===today);
+    const caption=stay?esc(stay.guestName):next?'Đến '+esc(next.arrival||state.settings.checkIn):
+      cleaner&&due(r)?'Khách đến hôm nay':pending(r)?esc(housekeepers[state.assignments[r.id]]||(cleaner?'Đã giao':'Chưa giao')):roomTypes[r.typeId].name;
+    return `<button class="room-tile ${status}" data-op="room:${r.id}"><b>${r.roomNumber}</b>${badge(roomLabels[status],status)}<small>${caption}</small></button>`;
+  }
+  function board(){
+    const visible=assigned.filter(r=>(!ui.floor||r.floor===+ui.floor)&&(!ui.status||roomStatus(r)===ui.status));
+    const floors=[...new Set(assigned.map(r=>r.floor))];
+    return `${statusStrip()}<div class="between op-tools"><div class="inline">
+      <select id="room-floor" aria-label="Tầng"><option value="">Tất cả tầng</option>${floors.map(n=>`<option value="${n}" ${ui.floor==n?'selected':''}>Tầng ${n}</option>`).join('')}</select>
+      <select id="room-status" aria-label="Tình trạng"><option value="">Mọi trạng thái</option>${Object.entries(roomLabels).map(([id,title])=>`<option value="${id}" ${id===ui.status?'selected':''}>${title}</option>`).join('')}</select>${btn('clear','Đặt lại','text-button')}</div>
+      <span>${visible.length} / ${assigned.length} phòng</span></div>
+      ${floors.map(n=>{
+        const list=visible.filter(r=>r.floor===n);
+        return list.length?`<section class="floor-line"><h3>Tầng ${n}</h3><div>${list.map(roomTile).join('')}</div></section>`:'';
+      }).join('')||hint(assigned.length?'Không có phòng khớp bộ lọc.':'Bạn chưa được giao phòng nào.')}`;
+  }
+  function roomInfo(id){
+    const room=assigned.find(r=>r.id===id);
+    if(!room) return;
+    const status=roomStatus(room);
+    const stays=bookings.filter(b=>active(b)&&b.roomId===id).sort((a,b)=>a.checkIn.localeCompare(b.checkIn));
+    const note=state.cleaningNotes[id];
+    popup('Phòng '+room.roomNumber,`<div class="stack op-modal">
+      ${row(roomTypes[room.typeId].name,badge(roomLabels[status],status))}
+      ${manager?row('Phụ trách',esc(housekeepers[state.assignments[id]]||'Chưa giao')):''}
+      ${note?`<p class="soft">${esc(note)}</p>`:''}
+      ${stays.map(b=>btn('booking:'+b.code,`${esc(b.guestName)} · ${displayDate(b.checkIn)} – ${displayDate(b.checkOut)}`)).join('')}
+      ${!cleaner&&status==='EMPTY'?btn('new:'+id,'Đặt phòng này','gold'):''}
+      ${manager?go('assignments','Phân công vệ sinh →'):''}
+      ${(manager||cleaner)&&pending(room)?go('housekeeping','Mở công việc buồng phòng →'):''}
+      ${(manager||cleaner)&&status!=='OCCUPIED'&&(manager||status!=='MAINTENANCE')?`<form id="repair" class="stack">
+        <hr>${input(status==='MAINTENANCE'?'Kết quả sửa chữa':'Sự cố cần xử lý','note','text','required minlength="2" maxlength="240"')}
+        <p>${status==='MAINTENANCE'?'Sau khi sửa, phòng chuyển sang Cần dọn.':'Phòng sẽ ngừng nhận đơn mới. Các đơn đã đặt cần được kiểm tra và chuyển phòng khi cần.'}</p>
+        <button class="outline">${status==='MAINTENANCE'?'Đã sửa · Chuyển vệ sinh':'Báo hỏng và khóa phòng'}</button></form>`:''}</div>`);
+    if($('#repair')) $('#repair').onsubmit=e=>{
+      e.preventDefault();
+      send('maintenance',{id,previous:status,note:e.target.elements.note.value},()=>saved('Đã cập nhật tình trạng phòng '+room.roomNumber+'.'));
+    };
+  }
+
+  function tasks(){
+    const jobs=assigned.filter(pending).sort((a,b)=>Number(due(b))-Number(due(a))||a.floor-b.floor);
+    const urgent=jobs.filter(due);
+    const list=jobs.filter(r=>ui.jobs==='all'||(ui.jobs==='urgent'?due(r):roomStatus(r)===ui.jobs));
+    const workload=manager?jobs.filter(r=>!state.assignments[r.id]).length:assigned.filter(r=>roomStatus(r)==='MAINTENANCE').length;
+    return `${metrics({'Chờ dọn':count('NEEDS_CLEANING'),'Đang dọn':count('CLEANING'),'Khách đến hôm nay':urgent.length,[manager?'Chưa giao':'Bảo trì']:workload})}
+      <div class="op-tabs">${Object.entries({all:'Tất cả',urgent:'Ưu tiên',NEEDS_CLEANING:'Chờ dọn',CLEANING:'Đang dọn'}).map(([k,v])=>btn('tasks:'+k,v,ui.jobs===k?'gold':'outline')).join('')}</div>
+      <div class="job-grid">${list.map(r=>{
+        const status=roomStatus(r),id=r.id;
+        return `<article class="operations-panel job"><div class="between"><h3>Phòng ${r.roomNumber}</h3>${badge(roomLabels[status],status)}</div>
+          <p>Tầng ${r.floor} · ${roomTypes[r.typeId].name}</p>${due(r)?'<b class="priority">Ưu tiên · Khách đến hôm nay</b>':''}
+          ${manager?`<small>${esc(housekeepers[state.assignments[id]]||'Chưa giao')}</small>`:''}
+          <form class="cleaning-form" data-cleaning-room="${id}">
+          <label>Trạng thái<select name="status">${Object.entries({NEEDS_CLEANING:'Chờ dọn',CLEANING:'Đang dọn',EMPTY:'Đã dọn · Sẵn sàng'}).map(([k,v])=>`<option value="${k}" ${k===status?'selected':''}>${v}</option>`).join('')}</select></label>
+          <label>Ghi chú<textarea name="note" maxlength="240" rows="2" placeholder="Đồ thất lạc, vật dụng cần bổ sung…">${esc(state.cleaningNotes[id])}</textarea></label>
+          <div class="between"><button class="gold" type="submit">Lưu cập nhật</button>${btn('room:'+id,'Báo hỏng','text-button')}</div></form></article>`;
+      }).join('')||hint('Không có phòng cần dọn trong mục này.')}</div>
+      ${history()}`;
+  }
+
+  function newBooking(id){
+    const room=findRoom(id);
+    const max=dateInput(31);
+    popup('Tạo đặt phòng tại quầy',`<form id="walk-in" class="op-modal stack">
+      <div class="duo">${input('Nhận phòng','checkIn','date',`required min="${today}" max="${max}" value="${today}"`)}
+      ${input('Trả phòng','checkOut','date',`required value="${dateInput(1)}"`)}</div>
+      <div class="duo"><label>Hạng phòng<select name="type">${Object.entries(roomTypes).map(([k,t])=>`<option value="${k}" ${(room?.typeId||'double')===k?'selected':''}>${t.name}</option>`).join('')}</select></label>
+      ${input('Số khách','adult','number','min="1" value="1" required')}</div>
+      <label>Phòng trống<select name="roomId" required></select></label>
+      ${input('Tên khách','name','text','required maxlength="100"')}
+      <div class="duo">${input('Điện thoại','phone','tel','required pattern="[0-9 +]{8,18}"')}${input('Email nếu có','email','email')}</div>
+      <div class="duo">${input('Dự kiến đến','arrival','time',`required value="${esc(state.settings.checkIn)}"`)}
+      <label>Thanh toán<select name="payment"><option>Thanh toán tại khách sạn</option><option>Chuyển khoản ngân hàng</option><option>Thẻ thanh toán</option></select></label></div>
+      ${input('Yêu cầu của khách','note','text','maxlength="250"')}
+      <div id="walk-quote" class="soft"></div><button class="gold">Xác nhận đặt phòng</button>
+    </form>`);
+    const form=$('#walk-in'),f=form.elements;
+    const update=()=>{
+      const checkIn=f.checkIn.value;
+      if(!checkIn) return;
+      const plus=n=>new Date(Date.parse(checkIn)+n*86400000).toISOString().slice(0,10);
+      f.checkOut.min=plus(1);
+      f.checkOut.max=plus(30);
+      if(!f.checkOut.value||f.checkOut.value<f.checkOut.min||f.checkOut.value>f.checkOut.max) f.checkOut.value=f.checkOut.min;
+      const checkOut=f.checkOut.value;
+      const type=roomTypes[f.type.value];
+      f.adult.max=type.capacity;
+      const candidates=rooms.filter(r=>r.typeId===f.type.value && roomStatus(r)!=='MAINTENANCE' &&
+        (checkIn!==today||roomStatus(r)==='EMPTY') && !state.blocks.some(b=>b.roomId===r.id&&b.checkIn<checkOut&&b.checkOut>checkIn));
+      const previous=f.roomId.value||id;
+      f.roomId.innerHTML=candidates.map(r=>`<option value="${r.id}" ${r.id===previous?'selected':''}>Phòng ${r.roomNumber} · Tầng ${r.floor}</option>`).join('')||'<option value="">Hết phòng</option>';
+      const nights=(Date.parse(checkOut)-Date.parse(checkIn))/86400000;
+      const quotedTotal=type.price*nights;
+      const quotedDeposit=Date.parse(checkIn+'T'+state.settings.checkIn+'+07:00')-Date.now()>=604800000?Math.round(quotedTotal*.2):0;
+      $('#walk-quote').innerHTML=candidates.length?row(nights+' đêm · tối đa '+type.capacity+' khách',money(quotedTotal))+row('Cần cọc',money(quotedDeposit)):'Không có phòng phù hợp.';
+      form.querySelector('button').disabled=!candidates.length;
+      return {quotedTotal,quotedDeposit};
+    };
+    let quote=update();
+    form.onchange=e=>{ if(['type','checkIn','checkOut'].includes(e.target.name)) quote=update(); };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const data=Object.fromEntries(new FormData(form));
+      if(!data.email) delete data.email;
+      send('bookings',{...data,...quote,adult:Number(data.adult),quantity:1,child:0,baby:0},result=>{
+        const b=ctx.current().bookings.find(x=>x.group===result.groupId);
+        saved('Đã lưu đơn '+b.code+' · Phòng '+findRoom(b.roomId).roomNumber);
+        ctx.reopen(b.code);
+      });
+    };
+  }
+
+  function bookingInfo(code){
+    const b=bookings.find(x=>x.code===code);
+    if(!b) return;
+    const r=findRoom(b.roomId);
+    const waiting=b.status==='PENDING',staying=b.status==='CHECKED_IN';
+    const canEnter=waiting&&roomStatus(r)==='EMPTY'&&b.checkIn<=today&&b.checkOut>today;
+    const charges=b.charges||[];
+    const amount=charges.reduce((s,c)=>s+c.amount,0);
+    const alternatives=rooms.filter(x=>x.typeId===r.typeId&&x.id!==r.id&&roomStatus(x)!=='MAINTENANCE'&&
+      (b.checkIn>today||roomStatus(x)==='EMPTY')&&!state.blocks.some(y=>y.roomId===x.id&&y.checkIn<b.checkOut&&y.checkOut>b.checkIn));
+    popup('Đơn '+esc(code),`<div class="op-modal stack">
+      <div class="between"><h3>${esc(b.guestName)}</h3>${badge(bookingLabels[b.status],b.status)}</div>
+      <p>${esc(b.phone)} · ${esc(b.email||'Chưa có email')} · ${b.source==='WALK_IN'?'Tại quầy':'Trực tuyến'}</p>
+      ${row('Phòng '+r.roomNumber,roomTypes[r.typeId].name)}
+      ${row(displayDate(b.checkIn)+' – '+displayDate(b.checkOut),b.guests+' khách')}
+      <p>${esc([b.arrival,b.preferences,b.note].filter(Boolean).join(' · '))}</p>
+      ${waiting?`<details><summary>Đổi phòng cùng hạng</summary>${alternatives.length?`<form id="move-room" class="inline"><select name="roomId" aria-label="Phòng mới">${alternatives.map(x=>`<option value="${x.id}">Phòng ${x.roomNumber}</option>`).join('')}</select><button class="outline">Xác nhận đổi</button></form>`:'Không còn phòng thay thế.'}</details>`:''}
+      <div class="folio">${row('Tiền phòng',money(b.total-amount))}
+        ${charges.map(c=>row(esc(c.label),money(c.amount))).join('')}
+        ${row('Tổng cộng',money(b.total))}${row('Đã thu',money(b.paid))}
+        ${active(b)?row('Cần thu',money(b.total-b.paid)):''}</div>
+      ${staying?`<details><summary>Thêm phí dịch vụ</summary><form id="extra-charge" class="stack">
+        ${input('Nội dung','label','text','required maxlength="90" placeholder="Ví dụ: Giặt ủi"')}
+        ${input('Số tiền (đ)','amount','number','required min="1" max="100000000"')}<button class="outline">Ghi phí vào đơn</button></form></details>`:''}
+      ${waiting&&b.depositAmount&&!b.paid?btn('deposit:'+code,'Thu cọc '+money(b.depositAmount)):''}
+      ${waiting&&!canEnter?hint(roomStatus(r)!=='EMPTY'?'Phòng chưa sẵn sàng. Kiểm tra buồng phòng hoặc đổi phòng.':'Chưa đến ngày nhận hoặc đơn đã quá hạn.'):''}
+      ${staying||canEnter?btn('process:'+code,staying?'Trả phòng':'Nhận phòng','gold'):''}
+      ${waiting&&!b.paid?btn('cancel:'+code,'Hủy đặt phòng','text-button'):''}
+      ${b.status==='CHECKED_OUT'?btn('print','In phiếu thanh toán'):''}
+    </div>`);
+    if($('#move-room')) $('#move-room').onsubmit=e=>{
+      e.preventDefault();
+      send('relocate',{code,previous:r.id,roomId:e.target.elements.roomId.value},()=>saved('Đã đổi phòng cho đơn '+code+'.'));
+    };
+    if($('#extra-charge')) $('#extra-charge').onsubmit=e=>{
+      e.preventDefault();
+      const f=e.target.elements;
+      if(confirm('Ghi thêm '+money(+f.amount.value)+' vào đơn '+code+'?'))
+        send('charges',{code,label:f.label.value,amount:+f.amount.value,previous:b.total},()=>saved('Đã cập nhật phí dịch vụ cho '+code+'.'));
+    };
+  }
+  function openPage(section){
+    if(location.hash==='#quan-tri/'+section) rerender();
+    else location.hash='quan-tri/'+section;
+  }
+  function handle(key){
+    const [op,id]=key.split(':');
+    switch(op){
+      case 'new': return newBooking(id);
+      case 'room': return roomInfo(id);
+      case 'booking': return bookingInfo(id);
+      case 'process': case 'deposit': return processReservation(id,op==='deposit');
+      case 'cancel':
+        if(confirm('Hủy đơn '+id+'? Phòng sẽ được trả lại danh sách trống.')) send('bookings/'+id+'/cancel',{},()=>saved('Đã hủy đơn '+id+'.'));
+        return;
+      case 'status': ui.status=id;ui.floor='';return openPage('rooms');
+      case 'clear': ui.status=ui.floor='';return rerender();
+      case 'tasks': ui.jobs=id;return rerender();
+      case 'arrivals': case 'departures': ctx.setDesk(op==='arrivals'?'PENDING':'CHECKED_IN');return openPage('desk');
+      case 'csv': return csv();
+      case 'print': return window.print();
+      case 'bulk': {
+        const filter=$('#bulk-floor').value, worker=$('#bulk-worker').value;
+        const form=$('#cleaning-assignments');
+        for(const r of rooms) if(!filter||r.floor===+filter) form.elements[r.id].value=worker;
+        form.dataset.edited='1';
+        $('#bulk-help').textContent='Đã chọn nhân viên. Bấm Lưu phân công để áp dụng.';
+        return;
+      }
+    }
+  }
+  function bulk(){
+    return `<div class="op-tools"><div class="inline"><select id="bulk-floor" aria-label="Chọn tầng"><option value="">Toàn khách sạn</option>${[...new Set(rooms.map(r=>r.floor))].map(n=>`<option value="${n}">Tầng ${n}</option>`).join('')}</select>
+    <select id="bulk-worker" aria-label="Người phụ trách"><option value="">Bỏ phân công</option>${Object.entries(housekeepers).map(([id,name])=>`<option value="${id}">${esc(name)}</option>`).join('')}</select>${btn('bulk','Chọn theo tầng')}</div><small id="bulk-help">Có thể điều chỉnh từng phòng trước khi lưu.</small></div>`;
+  }
+  return {handle,shift,board,tasks,reports,bulk,payments,statusStrip,btn};
+};
