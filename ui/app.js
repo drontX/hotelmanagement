@@ -196,12 +196,35 @@
   const brand = () => `<a class="logo" href="#trang-chu">${escape(state.settings.name.replace(/ Hotel$/i,'') || state.settings.name)}<small>HOTEL & RETREAT</small></a>`;
   const {icon,calendar,format:prettyDate}=window.StayUI;
   const photos=['resort','garden','pool','suite'];
-  let slide=0;
+  let slide=0, heroTimer=null, heroPaused=false;
+  const heroIntervalMs=5000;
+  const reducedMotion=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const photoTitle=i=>i?Object.values(roomTypes)[i-1].name:translate('Hồ bơi','Pool');
+  function resetHeroTimer() {
+    clearInterval(heroTimer);
+    heroTimer=null;
+    if(reducedMotion()||heroPaused) return;
+    heroTimer=setInterval(()=>{
+      if(document.hidden||dialog.open||$('#browse').hidden||searched) return;
+      changePhoto(1);
+    },heroIntervalMs);
+  }
   function changePhoto(delta) {
+    const prevSlide=slide;
     slide=(slide+delta+photos.length)%photos.length;
-    const image=$('#intro img');
-    image.src='ui/images/'+photos[slide]+'.png';
+    const image=$('#hero-img')||$('#intro img');
+    const prevImage=$('#hero-prev');
+    const nextSrc='ui/images/'+photos[slide]+'.png';
+    if(prevImage && delta!==0 && prevSlide!==slide) {
+      prevImage.src='ui/images/'+photos[prevSlide]+'.png';
+      image.classList.remove('hero-fade');
+      void image.offsetWidth;
+      image.src=nextSrc;
+      image.classList.add('hero-fade');
+    } else {
+      image.src=nextSrc;
+      if(prevImage) prevImage.src=nextSrc;
+    }
     image.alt=photoTitle(slide);
     $('#photo-label').innerHTML=photos.map((name,i)=>`<button aria-label="${photoTitle(i)}" data-photo="${i}" aria-pressed="${i===slide}"></button>`).join('');
     if($('#lightbox')) {
@@ -210,7 +233,12 @@
       $('#lightbox figcaption').textContent=`${slide+1} / 4　${image.alt}`;
       document.querySelectorAll('[data-thumb]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.thumb)===slide));
     }
+    if(delta!==0) resetHeroTimer();
   }
+  $('#intro')?.addEventListener('mouseenter',()=>{heroPaused=true; clearInterval(heroTimer); heroTimer=null;});
+  $('#intro')?.addEventListener('mouseleave',()=>{heroPaused=false; resetHeroTimer();});
+  $('#intro')?.addEventListener('focusin',()=>{heroPaused=true; clearInterval(heroTimer); heroTimer=null;});
+  $('#intro')?.addEventListener('focusout',()=>{heroPaused=false; resetHeroTimer();});
   function gallery(){
     popup(translate('Thư viện ảnh','Photo gallery'),`<figure id="lightbox">
       <img alt=""><figcaption aria-live="polite"></figcaption>
@@ -276,7 +304,14 @@
       ${action('tai-khoan',t('Đơn của tôi','My stays'),'')}
       </nav>
       <div class="inline user">
-        <button data-do="lang" aria-label="Ngôn ngữ">${icon('globe')} ${t('VI','EN')}</button>
+        <button type="button" class="wifi-btn" data-do="wifi-qr" aria-label="${t('Kết nối Wi-Fi qua mã QR','Connect via Wi-Fi QR')}" title="${t('Quét QR để thử đặt phòng trên điện thoại cùng Wi-Fi','Scan QR to test booking on local Wi-Fi')}">${icon('wifi')} <span>QR</span></button>
+        <div class="lang-menu">
+          <button type="button" class="lang-trigger" data-do="lang" aria-haspopup="listbox" aria-expanded="false" aria-label="${t('Ngôn ngữ','Language')}">${icon('globe')} <span>${t('VI','EN')}</span> ${icon('down')}</button>
+          <div class="lang-dropdown" role="listbox" hidden>
+            <div class="lang-dropdown-head">${t('Chọn ngôn ngữ','Select language')}</div>
+            ${['vi','en'].map((id,i)=>`<button type="button" class="lang-option${lang===id?' active':''}" role="option" aria-selected="${lang===id}" data-language="${id}"><img src="ui/images/${i?'uk':'vietnam'}.svg" alt=""><span class="lang-meta"><strong>${i?'English':'Tiếng Việt'}</strong><small>${i?'United Kingdom':'Việt Nam'}</small></span><span class="lang-check" aria-hidden="true">${lang===id?'✓':''}</span></button>`).join('')}
+          </div>
+        </div>
         ${state.signedIn?`<details class="profile"><summary>${icon('account')}<span>${escape(profile.name)}</span>${icon('down')}</summary>
           <div>${action('tai-khoan',t('Đơn của tôi','My stays'),'')}${state.adminRole?action(portal(),'Vận hành',''):''}
           <button data-do="password">Đổi mật khẩu</button><button data-do="logout">${t('Đăng xuất','Sign out')}</button></div></details>`:
@@ -293,6 +328,36 @@
       <small class="between">© 2026 Stellarys Hotel. Mọi quyền được bảo lưu.<a href="#booking-policy">Điều khoản sử dụng</a></small></div>`;
   }
 
+  function closeLangMenu() {
+    const trigger=$('#mast .lang-trigger');
+    const menu=$('#mast .lang-dropdown');
+    if(trigger) trigger.setAttribute('aria-expanded','false');
+    if(menu) menu.hidden=true;
+  }
+  async function openWifiQr(selectedUrl='') {
+    try {
+      const qs=selectedUrl?'?url='+encodeURIComponent(selectedUrl):'';
+      const info=await api('local-network'+qs);
+      const optionsHtml=info.interfaces.map(item=>`<option value="${escape(item.url)}"${item.url===info.activeUrl?' selected':''}>${escape(item.name)} — ${escape(item.address)}</option>`).join('');
+      popup(translate('Kết nối Wi-Fi cục bộ (QR)','Local Wi-Fi Connection (QR)'),`<div class="wifi-qr-box stack">
+        <p>${translate('Quét mã QR bằng điện thoại hoặc máy trạm dùng chung mạng Wi-Fi để thử đặt phòng trực tiếp với cơ sở dữ liệu cục bộ.','Scan this QR code from any phone or device on the same Wi-Fi to test booking against the local database.')}</p>
+        <div class="qr-frame">${info.qrSvg}</div>
+        <div class="qr-url-row">
+          <input type="text" id="qr-url-input" readonly value="${escape(info.activeUrl)}" aria-label="URL">
+          <button type="button" class="gold" data-do="copy-qr-url">${translate('Sao chép','Copy')}</button>
+        </div>
+        ${info.interfaces.length>1?`<label class="qr-iface-label">${translate('Chọn card mạng Wi-Fi / LAN','Select Wi-Fi / LAN interface')}<select id="qr-interface-select">${optionsHtml}</select></label>`:''}
+        <div class="soft qr-note">
+          <strong>${translate('Cơ sở dữ liệu cục bộ','Local database')}:</strong> <code>${escape(info.dbPath)}</code><br>
+          ${translate('Mọi đơn đặt phòng từ điện thoại sẽ đồng bộ ngay lập tức về máy chủ này. Nếu điện thoại chưa vào được, hãy kiểm tra Windows Firewall cho phép cổng '+info.port+'.','All bookings from other devices sync immediately to this local server. If unreachable, allow port '+info.port+' in Windows Firewall.')}
+        </div>
+      </div>`);
+      const sel=$('#qr-interface-select');
+      if(sel) sel.onchange=()=>openWifiQr(sel.value);
+    } catch(err) {
+      popup(translate('Kết nối Wi-Fi cục bộ','Local Wi-Fi Connection'),`<p>${escape(err.message||'Không thể tải mã QR cục bộ.')}</p>`);
+    }
+  }
   function popup(title, body) {
     dialog.innerHTML = `<div class="stack"><div class="between"><h2 id="room-dialog-title">${title}</h2><button class="outline" data-do="close">Đóng</button></div>${body}</div>`;
     dialog.showModal();
@@ -749,6 +814,7 @@
     $('#intro [data-slide="-1"]').innerHTML=icon('left');
     $('#intro [data-slide="1"]').innerHTML=icon('right');
     changePhoto(0);
+    resetHeroTimer();
     $('#room-title h2').textContent=translate('Chọn phòng cho kỳ nghỉ','Find your room');
     $('#search-title h1').textContent=translate('Phòng còn trống','Available rooms');
     $('#arrival-time').textContent='từ '+state.settings.checkIn;
@@ -789,10 +855,12 @@
     if(e.key==='Escape') {
       $('#mast [data-do="navigation"]')?.setAttribute('aria-expanded','false');
       $('.profile')?.removeAttribute('open');
+      closeLangMenu();
     }
   });
   document.addEventListener('click', e=>{
     if(!e.target.closest('.profile') || e.target.closest('.profile button,.profile a')) $('.profile')?.removeAttribute('open');
+    if(!e.target.closest('.lang-menu')) closeLangMenu();
     if(!e.target.closest('[data-do="navigation"]')) $('#mast [data-do="navigation"]')?.setAttribute('aria-expanded','false');
     const button = e.target.closest('button');
     if(!button) return;
@@ -843,12 +911,27 @@
     if(d.deposit) processReservation(d.deposit,true);
     if(d.do==='close') dialog.close();
     if(d.do==='guests') guests();
-    if(d.do==='lang') popup('Ngôn ngữ',`<p>Chọn quốc gia và ngôn ngữ của bạn.</p>
-      ${['vi','en'].map((id,i)=>`<button class="outline inline country" data-language="${id}"><img src="ui/images/${i?'uk':'vietnam'}.svg" alt=""><span>${i?'Vương quốc Anh':'Việt Nam'}<small>${i?'English':'Tiếng Việt'}</small></span>${lang===id?'✓':''}</button>`).join('')}`);
+    if(d.do==='wifi-qr') { openWifiQr(); return; }
+    if(d.do==='copy-qr-url') {
+      const input=$('#qr-url-input');
+      if(input) {
+        navigator.clipboard?.writeText(input.value).catch(()=>{ input.select(); document.execCommand('copy'); });
+        button.textContent=translate('Đã sao chép ✓','Copied ✓');
+        setTimeout(()=>{ button.textContent=translate('Sao chép','Copy'); },1800);
+      }
+      return;
+    }
+    if(d.do==='lang') {
+      const menu=button.nextElementSibling;
+      const open=menu.hidden;
+      button.setAttribute('aria-expanded',String(open));
+      menu.hidden=!open;
+      return;
+    }
     if(d.language) {
       lang=d.language;
       document.documentElement.lang=lang;
-      dialog.close();
+      closeLangMenu();
       header();
       if(!$('#browse').hidden) showGuest(location.hash.slice(1));
     }

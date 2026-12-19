@@ -1,12 +1,30 @@
 import express, {Request,Response,NextFunction} from 'express';
 import { Prisma } from '@prisma/client';
 import { createHash,randomBytes } from 'node:crypto';
+import os from 'node:os';
 import bcrypt from 'bcryptjs';
 import path from 'node:path';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
+import QRCode from 'qrcode';
 import { z } from 'zod';
 import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem} from './hotel';
+
+function localInterfaces(port:number) {
+  const list=Object.entries(os.networkInterfaces()).flatMap(([iface,addrs])=>
+    (addrs||[]).filter(a=>a.family==='IPv4'&&!a.internal).map(a=>({name:iface,address:a.address,url:`http://${a.address}:${port}`}))
+  );
+  const score=(item:{name:string;address:string})=>{
+    const n=item.name.toLowerCase();
+    let s=0;
+    if(/wi-?fi|wlan|wireless/.test(n)) s+=100;
+    if(/vpn|virtual|vethernet|vmware|vbox|docker|tailscale|radmin|hamachi|loopback/.test(n)) s-=80;
+    if(item.address.startsWith('192.168.56.')) s-=60;
+    if(/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(item.address)) s+=30;
+    return s;
+  };
+  return list.sort((a,b)=>score(b)-score(a));
+}
 
 const digest = (s:string)=>createHash('sha256').update(s).digest('hex');
 const email=z.string().trim().email().max(254).toLowerCase();
@@ -100,6 +118,16 @@ export function createApp(ownerKey:string) {
   },express.json({limit:'32kb'}));
   const limit=rateLimit({windowMs:15*60000,limit:25,skipSuccessfulRequests:true,message:{error:'Thử lại sau 15 phút.'}});
   app.get('/api/state',route(async (_req,_res,user)=>snapshot(user)));
+  app.get('/api/local-network',route(async req=>{
+    const port=Number(process.env.BACKEND_PORT || 4000);
+    const localUrl=`http://127.0.0.1:${port}`;
+    const interfaces=localInterfaces(port);
+    const requested=typeof req.query.url==='string'?req.query.url:'';
+    const allowed=new Set([localUrl,...interfaces.map(i=>i.url)]);
+    const activeUrl=allowed.has(requested)?requested:(interfaces[0]?.url||localUrl);
+    const qrSvg=await QRCode.toString(activeUrl,{type:'svg',margin:1,width:240,color:{dark:'#163f37',light:'#ffffff'}});
+    return {port,localUrl,activeUrl,interfaces,dbPath:'backend/prisma/hotel.db',qrSvg};
+  }));
   app.post('/api/register',limit,route(async (req,res)=>{
     const input=z.object({name,email,password,setup:z.string().optional()}).parse(req.body);
     const owner=!!input.setup;
