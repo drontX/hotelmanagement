@@ -151,7 +151,10 @@ async function snapshot(user:Identity) {
 export function createApp(ownerKey:string) {
   const app=express();
   app.disable('x-powered-by');
-  app.use(helmet({strictTransportSecurity:false,contentSecurityPolicy:{directives:{'upgrade-insecure-requests':null}}}));
+  app.use(helmet({strictTransportSecurity:false,contentSecurityPolicy:{directives:{
+    'upgrade-insecure-requests':null,
+    'frame-src':["'self'",'https://maps.google.com','https://www.google.com']
+  }}}));
   const root=path.resolve(__dirname,'../..');
   const uploadDir=path.join(root,'ui','images','uploads');
   const imageUpload=multer({

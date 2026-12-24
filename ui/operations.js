@@ -2,7 +2,7 @@
 window.createHotelOps = function(ctx) {
   const {state,rooms,roomTypes,roomStatus,findRoom,roomLabels,bookingLabels,housekeepers,
     dateInput,displayDate,money,escape:esc,icon,action,row,panel,popup,send,saved,badge,metrics,
-    canAccess,processReservation,rerender,ui} = ctx;
+    canAccess,processReservation,askConfirm,rerender,ui} = ctx;
   const $ = sel=>document.querySelector(sel);
   const today=dateInput();
   const manager=canAccess('assignments');
@@ -149,7 +149,8 @@ window.createHotelOps = function(ctx) {
       return {
         iso,
         dow: d.toLocaleDateString('vi-VN', {weekday: 'short', timeZone: 'UTC'}),
-        day: iso.slice(8, 10) + '/' + iso.slice(5, 7)
+        day: iso.slice(8, 10) + '/' + iso.slice(5, 7),
+        isWeekend: d.getUTCDay() === 5 || d.getUTCDay() === 6
       };
     });
     const prevStart = new Date(Date.parse(startDate + 'T00:00:00Z') - 7 * 86400000).toISOString().slice(0, 10);
@@ -157,15 +158,16 @@ window.createHotelOps = function(ctx) {
     const activeBookings = bookings.filter(b => b.status === 'PENDING' || b.status === 'CHECKED_IN');
     const rowsHtml = assigned.map(room => {
       const cells = days.map(d => {
+        const wkClass = d.isWeekend ? ' cal-weekend' : '';
         const hit = activeBookings.find(b => b.roomId === room.id && b.checkIn <= d.iso && b.checkOut > d.iso);
         if (hit) {
           const isStart = hit.checkIn === d.iso || d.iso === startDate;
-          return `<td class="cal-cell cal-${hit.status}" title="${esc(hit.code)} · ${esc(hit.guestName)} (${displayDate(hit.checkIn)} – ${displayDate(hit.checkOut)})">
+          return `<td class="cal-cell cal-${hit.status}${wkClass}" title="${esc(hit.code)} · ${esc(hit.guestName)} (${displayDate(hit.checkIn)} – ${displayDate(hit.checkOut)})">
             <button type="button" class="cal-bar ${hit.status}" data-op="booking:${esc(hit.code)}">${isStart ? esc(hit.guestName.split(' ').slice(-2).join(' ')) : '·'}</button>
           </td>`;
         }
         const maint = roomStatus(room) === 'MAINTENANCE' && d.iso === today;
-        return `<td class="cal-cell${maint ? ' cal-MAINTENANCE' : ''}">${maint ? '<span class="cal-maint">Bảo trì</span>' : (!cleaner && d.iso >= today ? `<button type="button" class="cal-empty" data-op="new:${room.id}" aria-label="Đặt phòng ${room.roomNumber}"></button>` : '')}</td>`;
+        return `<td class="cal-cell${maint ? ' cal-MAINTENANCE' : ''}${wkClass}">${maint ? '<span class="cal-maint">Bảo trì</span>' : (!cleaner && d.iso >= today ? `<button type="button" class="cal-empty" data-op="new:${room.id}" aria-label="Đặt phòng ${room.roomNumber}"></button>` : '')}</td>`;
       }).join('');
       return `<tr><th scope="row" class="cal-room"><b>${esc(room.roomNumber)}</b><small>${esc(roomTypes[room.typeId]?.name || room.typeId)}</small></th>${cells}</tr>`;
     }).join('');
@@ -179,12 +181,13 @@ window.createHotelOps = function(ctx) {
         <span class="status-badge PENDING">Chờ nhận</span>
         <span class="status-badge CHECKED_IN">Đang ở</span>
         <span class="status-badge MAINTENANCE">Bảo trì</span>
+        <span class="status-badge cal-weekend-chip">Cuối tuần T6–T7</span>
       </div>
     </div>
     <div class="operations-panel cal-panel">
       <div class="cal-scroll">
         <table class="cal-table">
-          <thead><tr><th class="cal-room">Phòng</th>${days.map(d => `<th class="${d.iso === today ? 'cal-today' : ''}"><span>${d.dow}</span><b>${d.day}</b></th>`).join('')}</tr></thead>
+          <thead><tr><th class="cal-room">Phòng</th>${days.map(d => `<th class="${[d.iso === today ? 'cal-today' : '', d.isWeekend ? 'cal-weekend' : ''].filter(Boolean).join(' ')}"><span>${d.dow}</span><b>${d.day}</b></th>`).join('')}</tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
       </div>
@@ -297,11 +300,15 @@ window.createHotelOps = function(ctx) {
       e.preventDefault();
       send('relocate',{code,previous:r.id,roomId:e.target.elements.roomId.value},()=>saved('Đã đổi phòng cho đơn '+code+'.'));
     };
-    if($('#extra-charge')) $('#extra-charge').onsubmit=e=>{
+    if($('#extra-charge')) $('#extra-charge').onsubmit=async e=>{
       e.preventDefault();
       const f=e.target.elements;
-      if(confirm('Ghi thêm '+money(+f.amount.value)+' vào đơn '+code+'?'))
-        send('charges',{code,label:f.label.value,amount:+f.amount.value,previous:b.total},()=>saved('Đã cập nhật phí dịch vụ cho '+code+'.'));
+      const ok=await askConfirm({
+        title:'Xác nhận phí dịch vụ',
+        message:'Ghi thêm '+money(+f.amount.value)+' ('+f.label.value+') vào đơn '+code+'?',
+        confirmText:'Ghi phí'
+      });
+      if(ok) send('charges',{code,label:f.label.value,amount:+f.amount.value,previous:b.total},()=>saved('Đã cập nhật phí dịch vụ cho '+code+'.'));
     };
   }
   function openPage(section){
@@ -316,7 +323,12 @@ window.createHotelOps = function(ctx) {
       case 'booking': return bookingInfo(id);
       case 'process': case 'deposit': return processReservation(id,op==='deposit');
       case 'cancel':
-        if(confirm('Hủy đơn '+id+'? Phòng sẽ được trả lại danh sách trống.')) send('bookings/'+id+'/cancel',{},()=>saved('Đã hủy đơn '+id+'.'));
+        askConfirm({
+          title:'Hủy đặt phòng '+id,
+          message:'Phòng sẽ được trả lại danh sách trống và hoàn lại lượt mã khuyến mãi / điểm (nếu có).',
+          confirmText:'Hủy đơn',
+          danger:true
+        }).then(ok=>{ if(ok) send('bookings/'+id+'/cancel',{},()=>saved('Đã hủy đơn '+id+'.')); });
         return;
       case 'status': ui.status=id;ui.floor='';return openPage('rooms');
       case 'clear': ui.status=ui.floor='';return rerender();

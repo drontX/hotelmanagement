@@ -8,6 +8,72 @@
   const dateOut = $('#check-out');
   const guestCount = $('#guest-count');
   const dialog = $('#room-dialog');
+  const confirmDialog = $('#confirm-dialog');
+  const backToTop = $('#back-to-top');
+  let revealObserver = null;
+
+  function askConfirm({ title, message: body, confirmText, cancelText, danger = false }) {
+    const t = translate;
+    return new Promise((resolve) => {
+      if (!confirmDialog) { resolve(true); return; }
+      confirmDialog.innerHTML = `<form method="dialog" class="stack confirm-box">
+        <h3 id="confirm-dialog-title">${escape(title || t('Xác nhận','Confirm'))}</h3>
+        <p>${escape(body || '')}</p>
+        <div class="inline confirm-actions">
+          <button type="submit" class="outline" value="cancel">${escape(cancelText || t('Hủy','Cancel'))}</button>
+          <button type="submit" class="${danger ? 'danger-btn' : 'gold'}" value="ok">${escape(confirmText || t('Xác nhận','Confirm'))}</button>
+        </div>
+      </form>`;
+      const done = (result) => {
+        confirmDialog.removeEventListener('close', onClose);
+        confirmDialog.removeEventListener('click', onBackdrop);
+        resolve(result);
+      };
+      const onClose = () => done(confirmDialog.returnValue === 'ok');
+      const onBackdrop = (ev) => { if (ev.target === confirmDialog) confirmDialog.close('cancel'); };
+      confirmDialog.addEventListener('close', onClose);
+      confirmDialog.addEventListener('click', onBackdrop);
+      confirmDialog.returnValue = 'cancel';
+      confirmDialog.showModal();
+      confirmDialog.querySelector(danger ? '[value="cancel"]' : '[value="ok"]')?.focus();
+    });
+  }
+
+  function syncHeaderScroll() {
+    const bar = $('#guest-view .line');
+    if (bar) bar.classList.toggle('scrolled', window.scrollY > 56);
+    if (backToTop) backToTop.hidden = $('#guest-view').hidden || window.scrollY < 480;
+  }
+
+  function setupReveal() {
+    const targets = document.querySelectorAll('#listing, #trai-nghiem, #amenities, #reviews, #contact-map');
+    if (!targets.length) return;
+    if (revealObserver) { revealObserver.disconnect(); revealObserver = null; }
+    if (reducedMotion() || !('IntersectionObserver' in window) || searched) {
+      targets.forEach(el => { el.classList.remove('reveal'); el.classList.add('revealed'); });
+      return;
+    }
+    revealObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('revealed');
+          revealObserver?.unobserve(entry.target);
+        }
+      }
+    }, { threshold: 0.08 });
+    const vh = window.innerHeight || 900;
+    targets.forEach(el => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < vh * 0.96) {
+        el.classList.remove('reveal');
+        el.classList.add('revealed');
+      } else {
+        el.classList.remove('revealed');
+        el.classList.add('reveal');
+        revealObserver.observe(el);
+      }
+    });
+  }
   if(location.protocol==='file:'){
     location.replace('http://127.0.0.1:4000/'+location.hash);
     return;
@@ -335,10 +401,17 @@
     }
     if(delta!==0) resetHeroTimer();
   }
-  $('#intro')?.addEventListener('mouseenter',()=>{heroPaused=true; clearInterval(heroTimer); heroTimer=null;});
-  $('#intro')?.addEventListener('mouseleave',()=>{heroPaused=false; resetHeroTimer();});
-  $('#intro')?.addEventListener('focusin',()=>{heroPaused=true; clearInterval(heroTimer); heroTimer=null;});
-  $('#intro')?.addEventListener('focusout',()=>{heroPaused=false; resetHeroTimer();});
+  function setHeroPaused(paused) {
+    heroPaused = paused;
+    const intro = $('#intro');
+    if (intro) intro.classList.toggle('hero-paused', paused);
+    if (paused) { clearInterval(heroTimer); heroTimer = null; }
+    else resetHeroTimer();
+  }
+  $('#intro')?.addEventListener('mouseenter', () => setHeroPaused(true));
+  $('#intro')?.addEventListener('mouseleave', () => setHeroPaused(false));
+  $('#intro')?.addEventListener('focusin', () => setHeroPaused(true));
+  $('#intro')?.addEventListener('focusout', () => setHeroPaused(false));
   function gallery(){
     popup(translate('Thư viện ảnh','Photo gallery'),`<figure id="lightbox">
       <img alt=""><figcaption aria-live="polite"></figcaption>
@@ -708,6 +781,7 @@
         <div class="map-card stack">
           <div class="map-visual">
             <div class="map-pin">${lineIcon('pin')}<strong>${escape(state.settings.name)}</strong><small>${addr}</small></div>
+            <iframe class="map-embed" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${mapQuery}&amp;z=15&amp;output=embed" title="${escape(state.settings.name)}"></iframe>
           </div>
           <a class="text-button" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${mapQuery}">${t('Mở chỉ đường trên Google Maps ↗','Open in Google Maps ↗')}</a>
         </div>
@@ -1269,7 +1343,7 @@
     $('#admin-nav').innerHTML=role.sections.map(item=>`<a href="#quan-tri/${item}"${item===section?' aria-current="page"':''}>${icon(navIcons[item])}${links[item]}${item==='housekeeping'&&cleaningCount?`<span class="nav-count">${cleaningCount}</span>`:''}</a>`).join('');
     ops=window.createHotelOps({state,rooms,roomTypes,roomStatus,findRoom,roomLabels,bookingLabels,housekeepers,
       dateInput,displayDate,money,escape,icon,action,row,panel,popup,send,saved,badge,metrics,canAccess,processReservation,
-      printReceipt,ui:opView,current:()=>state,reopen:code=>ops.handle('booking:'+code),rerender:route,
+      printReceipt,askConfirm,ui:opView,current:()=>state,reopen:code=>ops.handle('booking:'+code),rerender:route,
       setDesk:status=>{deskStatus=status;selectedBooking=null;}});
     const sections={overview:dashboard,rooms:ops.board,calendar:ops.calendar,bookings:reservations,desk,housekeeping:ops.tasks,
       assignments:renderAssignments,reports:ops.reports,cashier:()=>ops.payments(dateInput()),rates,staff:renderStaff,settings:renderSettings,marketing:renderMarketing};
@@ -1298,7 +1372,7 @@
     else showGuest(hash);
   }
 
-  function processReservation(code,deposit=false) {
+  async function processReservation(code,deposit=false) {
     const item=state.bookings.find(b=>b.code===code);
     if(!item) return;
     const action=deposit?'deposit':item.status==='PENDING'?'checkin':'checkout';
@@ -1309,7 +1383,12 @@
       popup('Chưa thể nhận phòng','Kiểm tra ngày lưu trú và trạng thái vệ sinh phòng trước khi thu tiền.');
       return;
     }
-    if(!confirm(title+' '+room+' · '+item.guestName+'?'+(amount?' Xác nhận đã thu '+money(amount)+'.':''))) return;
+    const ok = await askConfirm({
+      title,
+      message: `${title} phòng ${room} · ${item.guestName}?${amount ? ' Xác nhận đã thu ' + money(amount) + '.' : ''}`,
+      confirmText: title
+    });
+    if(!ok) return;
     send('bookings/'+code+'/'+action,{expected:{roomId:item.roomId,total:item.total,paid:item.paid}},()=>saved(action==='checkout'?'Đã trả phòng '+room+' và chuyển sang Cần dọn.':title+' thành công · '+code));
   }
 
@@ -1385,6 +1464,8 @@
     $('#departure-time').textContent=t('trước ','before ')+state.settings.checkOut;
     renderRooms();
     renderHomeSections();
+    setupReveal();
+    syncHeaderScroll();
     if(hash==='hang-phong') $('#listing').scrollIntoView();
     if(['trai-nghiem','uu-dai','tim-phong','amenities','reviews','contact-map'].includes(hash)) (document.getElementById(hash)||$('#room-search')).scrollIntoView();
   }
@@ -1432,7 +1513,13 @@
     const d = button.dataset;
     if(d.do==='print') window.print();
     if(d.do==='sync'){
-      if(!$('#admin-content form[data-edited]')||confirm('Bỏ các thay đổi chưa lưu để tải dữ liệu mới?')) location.reload();
+      if(!$('#admin-content form[data-edited]')) { location.reload(); return; }
+      askConfirm({
+        title: 'Tải lại dữ liệu',
+        message: 'Bỏ các thay đổi chưa lưu để tải dữ liệu mới?',
+        confirmText: 'Tải lại',
+        danger: true
+      }).then(ok => { if(ok) location.reload(); });
       return;
     }
     if(d.do==='navigation'){
@@ -1508,7 +1595,20 @@
         send('password',Object.fromEntries(new FormData(event.target)),()=>{dialog.close(); popup('Tài khoản','Đã thay đổi mật khẩu.');});
       };
     }
-    if(d.staff && confirm('Xác nhận thay đổi trạng thái tài khoản nhân viên?')) send('staff/status',{id:d.staff,active:d.active==='true'},()=>saved('Đã cập nhật nhân viên.'));
+    if(d.staff) {
+      const activating = d.active === 'true';
+      askConfirm({
+        title: activating ? 'Mở khóa tài khoản' : 'Khóa tài khoản nhân viên',
+        message: activating
+          ? 'Cho phép nhân viên này đăng nhập lại vào hệ thống?'
+          : 'Tài khoản sẽ bị đăng xuất ngay và gỡ khỏi phân công vệ sinh.',
+        confirmText: activating ? 'Mở khóa' : 'Khóa tài khoản',
+        danger: !activating
+      }).then(ok => {
+        if(ok) send('staff/status',{id:d.staff,active:activating},()=>saved('Đã cập nhật nhân viên.'));
+      });
+      return;
+    }
     if(d.deposit) processReservation(d.deposit,true);
     if(d.do==='close') dialog.close();
     if(d.do==='guests') guests();
@@ -1596,7 +1696,14 @@
     }
     if(d.receipt) { printReceipt(d.receipt); return; }
     if(d.deleteRoom) {
-      if(confirm('Xóa phòng này khỏi danh sách?')) send('rooms/delete',{id:d.deleteRoom},()=>saved('Đã xóa phòng.'));
+      askConfirm({
+        title: 'Xóa phòng',
+        message: 'Xóa phòng này khỏi danh sách? Chỉ xóa được các phòng chưa có lịch sử đặt.',
+        confirmText: 'Xóa phòng',
+        danger: true
+      }).then(ok => {
+        if(ok) send('rooms/delete',{id:d.deleteRoom},()=>saved('Đã xóa phòng.'));
+      });
       return;
     }
     if(d.roomThumb) {
@@ -1650,11 +1757,22 @@
     if(d.do==='adjust') { selectedTypeId=null; dialog.close(); $('#room-search').scrollIntoView({block:'center'}); $('#party').focus({preventScroll:true}); }
     if(d.do==='book') { rememberStay(selectedTypeId); dialog.close(); location.hash=state.signedIn?'dat-phong':'dang-nhap'; }
     if(d.tab) { tab=d.tab; account('tai-khoan'); }
-    if(d.cancel && state.signedIn && confirm('Hủy đặt phòng '+d.cancel+'?')) {
-      send('bookings/'+d.cancel+'/cancel',{},()=>{
-        guestNotice='Đã hủy đặt phòng '+d.cancel;
-        account('tai-khoan');
+    if(d.cancel && state.signedIn) {
+      const t = translate;
+      askConfirm({
+        title: t('Hủy đặt phòng','Cancel booking') + ' ' + d.cancel,
+        message: t('Phòng sẽ được trả lại danh sách trống và hoàn lại lượt mã khuyến mãi / điểm thành viên (nếu có).','The room will be released and any voucher use or redeemed points will be refunded.'),
+        confirmText: t('Hủy đặt phòng','Cancel booking'),
+        cancelText: t('Giữ lại','Keep booking'),
+        danger: true
+      }).then(ok => {
+        if(!ok) return;
+        send('bookings/'+d.cancel+'/cancel',{},()=>{
+          guestNotice=t('Đã hủy đặt phòng ','Canceled booking ')+d.cancel;
+          account('tai-khoan');
+        });
       });
+      return;
     }
     if(d.filter) {
       $('.lookup').dataset.status=d.filter;
@@ -1720,13 +1838,17 @@
   async function start() {
     applyState(await api('state'));
     restoreStay();
+    window.addEventListener('scroll', syncHeaderScroll, { passive: true });
+    if (backToTop) backToTop.onclick = () => window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
     window.addEventListener('hashchange',()=>{
       operationsNotice='';
       $('#handover-announcement').hidden=true;
       window.scrollTo({top:0,behavior:'instant'});
       route();
+      syncHeaderScroll();
     });
     route();
+    syncHeaderScroll();
     document.body.hidden=false;
     setInterval(refresh,5000);
     window.addEventListener('focus',refresh);
