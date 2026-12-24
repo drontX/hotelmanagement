@@ -143,7 +143,25 @@ async function snapshot(user:Identity) {
       messages:await tx.contactMessage.findMany({where:{hotelId},orderBy:{createdAt:'desc'},take:50}),
       activity:await tx.activityLog.findMany({where:{hotelId},orderBy:{createdAt:'desc'},take:40})
     }:null;
+    const membersRaw=operator?await tx.user.findMany({
+      where:{role:'guest',isActive:true},
+      select:{id:true,name:true,email:true,phone:true,points:true,memberCardNumber:true,physicalCardUid:true,createdAt:true},
+      orderBy:{createdAt:'desc'}
+    }):[];
+    const members=[];
+    for(const m of membersRaw) {
+      let cardNo=m.memberCardNumber;
+      if(!cardNo) {
+        for(let attempt=0;attempt<5;attempt++) {
+          const candidate=generateMemberCardNumber();
+          if(!await tx.user.count({where:{memberCardNumber:candidate}})) { cardNo=candidate; break; }
+        }
+        if(cardNo) await tx.user.update({where:{id:m.id},data:{memberCardNumber:cardNo}});
+      }
+      members.push({...m,memberCardNumber:cardNo});
+    }
     return {user,staff,workHistory,manage,reviewStats,pointHistory,
+      ...(operator?{members}:{}),
       ...(isStaff?{shiftDefinitions:Object.values(SHIFT_DEFINITIONS),shiftRoster,shifts}:{}),
       vouchers:publicVouchers.map(v=>({code:v.code,type:v.type,value:v.value,label:v.label,minNights:v.minNights})),
       amenities:amenities.map(a=>({icon:a.icon,titleVi:a.titleVi,titleEn:a.titleEn,descVi:a.descVi,descEn:a.descEn})),
@@ -582,13 +600,6 @@ export function createApp(ownerKey:string) {
   },managers));
   app.post('/api/member-card',route(async (req,_res,user)=>{
     const action=String((req.body as Record<string,unknown>)?.action||'');
-    if(action==='link') {
-      const input=z.object({action:z.literal('link'),serial:z.string().trim().regex(/^[A-Za-z0-9\-]{6,32}$/)}).parse(req.body);
-      const uid=input.serial.toUpperCase();
-      await db.user.update({where:{id:user!.id},data:{physicalCardUid:uid}});
-      await logActivity(db,user!.id,'MEMBER_CARD_LINKED',user!.memberCardNumber||user!.id,uid);
-      return {ok:true,physicalCardUid:uid};
-    }
     if(action==='order') {
       const input=z.object({
         action:z.literal('order'),
@@ -618,8 +629,40 @@ export function createApp(ownerKey:string) {
       await logActivity(db,user!.id,'MEMBER_CARD_ORDERED',cardNo,matLabel);
       return {ok:true};
     }
-    throw new Problem('Thao tác thẻ thành viên không hợp lệ.');
+    throw new Problem('Chỉ Lễ tân mới được in, kích hoạt và liên kết thẻ cứng.',403);
   },['guest']));
+  app.post('/api/staff/member-card',route(async (req,_res,user)=>{
+    const action=String((req.body as Record<string,unknown>)?.action||'');
+    if(action==='issue') {
+      const input=z.object({
+        action:z.literal('issue'),
+        userId:z.string().min(1).max(80),
+        serial:z.string().trim().regex(/^[A-Za-z0-9\-]{6,32}$/)
+      }).parse(req.body);
+      const guest=await db.user.findFirst({where:{id:input.userId,role:'guest',isActive:true}});
+      if(!guest) throw new Problem('Không tìm thấy tài khoản khách hàng.',404);
+      let cardNo=guest.memberCardNumber;
+      if(!cardNo) {
+        for(let attempt=0;attempt<5;attempt++) {
+          const candidate=generateMemberCardNumber();
+          if(!await db.user.count({where:{memberCardNumber:candidate}})) { cardNo=candidate; break; }
+        }
+      }
+      const uid=input.serial.toUpperCase();
+      await db.user.update({where:{id:guest.id},data:{memberCardNumber:cardNo,physicalCardUid:uid}});
+      await logActivity(db,user!.id,'MEMBER_CARD_ISSUED',`${guest.name} (${cardNo||guest.id})`,uid);
+      return {ok:true,memberCardNumber:cardNo,physicalCardUid:uid};
+    }
+    if(action==='revoke') {
+      const input=z.object({action:z.literal('revoke'),userId:z.string().min(1).max(80)}).parse(req.body);
+      const guest=await db.user.findFirst({where:{id:input.userId,role:'guest'}});
+      if(!guest) throw new Problem('Không tìm thấy tài khoản khách hàng.',404);
+      await db.user.update({where:{id:guest.id},data:{physicalCardUid:null}});
+      await logActivity(db,user!.id,'MEMBER_CARD_REVOKED',`${guest.name} (${guest.memberCardNumber||guest.id})`,guest.physicalCardUid||'');
+      return {ok:true};
+    }
+    throw new Problem('Thao tác thẻ thành viên không hợp lệ.');
+  },operators));
   app.post('/api/rooms/delete',route(async req=>{
     const {id}=z.object({id:z.string().min(1).max(80)}).parse(req.body);
     const hasBookings=await db.booking.count({where:{roomId:id}});

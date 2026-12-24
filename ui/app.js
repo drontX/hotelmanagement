@@ -84,12 +84,12 @@
   const roomLabels = { EMPTY: 'Trống', OCCUPIED: 'Đang có khách', NEEDS_CLEANING: 'Cần dọn', CLEANING: 'Đang dọn', MAINTENANCE: 'Bảo trì' };
   const cleaningOptions = { NEEDS_CLEANING: 'Cần dọn', CLEANING: 'Đang dọn', EMPTY: 'Đã dọn' };
   const bookingLabels = { PENDING: 'Chờ nhận phòng', CHECKED_IN: 'Đang lưu trú', CHECKED_OUT: 'Đã trả phòng', CANCELED: 'Đã hủy' };
-  const sectionLabels = { overview: 'Tổng quan', rooms: 'Sơ đồ phòng', calendar: 'Lịch phòng', bookings: 'Đặt phòng', desk: 'Nhận / trả phòng', housekeeping: 'Buồng phòng', assignments: 'Phân công vệ sinh', shifts: 'Ca trực', rates: 'Hạng phòng & Phòng', cashier: 'Sổ thu', reports: 'Báo cáo', marketing: 'Ưu đãi & Phản hồi', staff: 'Nhân sự', settings: 'Cài đặt' };
+  const sectionLabels = { overview: 'Tổng quan', rooms: 'Sơ đồ phòng', calendar: 'Lịch phòng', bookings: 'Đặt phòng', desk: 'Nhận / trả phòng', members: 'Thẻ thành viên', housekeeping: 'Buồng phòng', assignments: 'Phân công vệ sinh', shifts: 'Ca trực', rates: 'Hạng phòng & Phòng', cashier: 'Sổ thu', reports: 'Báo cáo', marketing: 'Ưu đãi & Phản hồi', staff: 'Nhân sự', settings: 'Cài đặt' };
 
   const roles = {
     guest: { title: 'Guest', name: 'Khách lưu trú', description: 'Xem phòng, đặt phòng và tra cứu đơn của bạn.' },
-    manager: { title: 'Manager', name: 'Quản lý', description: 'Phân công vệ sinh, theo dõi vận hành và xem báo cáo.', sections: ['overview', 'rooms', 'calendar', 'bookings', 'desk', 'housekeeping', 'assignments', 'shifts', 'rates', 'cashier', 'reports', 'marketing'] },
-    receptionist: { title: 'Receptionist', name: 'Lễ tân', description: 'Quản lý đặt phòng, nhận phòng và trả phòng cho khách.', sections: ['bookings', 'desk', 'rooms', 'calendar', 'shifts', 'cashier'] },
+    manager: { title: 'Manager', name: 'Quản lý', description: 'Phân công vệ sinh, theo dõi vận hành và xem báo cáo.', sections: ['overview', 'rooms', 'calendar', 'bookings', 'desk', 'members', 'housekeeping', 'assignments', 'shifts', 'rates', 'cashier', 'reports', 'marketing'] },
+    receptionist: { title: 'Receptionist', name: 'Lễ tân', description: 'Quản lý đặt phòng, nhận phòng và trả phòng cho khách.', sections: ['bookings', 'desk', 'members', 'rooms', 'calendar', 'shifts', 'cashier'] },
     housekeeping: { title: 'Housekeeping', name: 'Nhân viên vệ sinh', description: 'Nhận thông báo và cập nhật những phòng được phân công.', sections: ['housekeeping', 'rooms', 'shifts'] },
     owner: { title: 'Owner / Admin', name: 'Chủ khách sạn', description: 'Quản lý vận hành, nhân sự và cấu hình.', sections: Object.keys(sectionLabels) },
   };
@@ -110,7 +110,7 @@
 
 
   let state, profile={}, housekeepers={};
-  const opView={month:dateInput().slice(0,7),floor:'',status:'',jobs:'all',calStart:dateInput(),shiftWeekStart:dateInput()};
+  const opView={month:dateInput().slice(0,7),floor:'',status:'',jobs:'all',calStart:dateInput(),shiftWeekStart:dateInput(),memberFilter:'all'};
   let ops;
   let searched=false, guestNotice='', operationsNotice='', selectedTypeId=null;
   let openAssignmentFloors=new Set([1]);
@@ -1054,9 +1054,9 @@
     const holder = escape((u.name || 'STELLARYS GUEST').toUpperCase());
     const linkBadge = u.physicalCardUid
       ? (u.physicalCardUid.startsWith('ORDERED:')
-        ? (lang === 'en' ? 'Physical card requested' : 'Đang chờ cấp thẻ cứng')
-        : (lang === 'en' ? 'Linked: ' : 'Đã liên kết: ') + escape(u.physicalCardUid))
-      : (lang === 'en' ? 'Digital · Ready to print' : 'Thẻ điện tử · Sẵn sàng in');
+        ? (lang === 'en' ? 'Pending Front Desk issuance' : 'Đang chờ Lễ tân in & cấp thẻ')
+        : (lang === 'en' ? 'Physical card active: ' : 'Thẻ cứng đã kích hoạt: ') + escape(u.physicalCardUid))
+      : (lang === 'en' ? 'Digital · Request physical card at Reception' : 'Thẻ điện tử · Đăng ký cấp thẻ cứng tại Lễ tân');
     const faceCls = isStatic ? 'mc-face mc-face-static' : 'mc-face';
     const front = `<div class="${faceCls} mc-front">
       <div class="mc-top">
@@ -1153,9 +1153,13 @@
           </div>
           <div class="inline mc-actions">
             <button type="button" class="gold mc-btn-gold" data-do="flip-card">${t('Xoay mặt thẻ','Flip card')}</button>
-            <button type="button" class="outline mc-btn-dark" data-do="print-card">${t('In thẻ cứng (2 mặt)','Print card (2 sides)')}</button>
-            <button type="button" class="outline mc-btn-dark" data-do="link-card">${t('Liên kết / Mua thẻ cứng','Link / Order physical card')}</button>
+            ${profile.physicalCardUid && !profile.physicalCardUid.startsWith('ORDERED:')
+              ? `<span class="mc-active-chip">${t('Thẻ cứng đã kích hoạt','Physical card active')}: <code>${escape(profile.physicalCardUid)}</code></span><button type="button" class="outline mc-btn-dark" data-do="request-card">${t('Yêu cầu cấp lại thẻ','Request replacement')}</button>`
+              : profile.physicalCardUid && profile.physicalCardUid.startsWith('ORDERED:')
+                ? `<span class="mc-pending-chip">${t('Đã gửi yêu cầu — Lễ tân đang in & cấp thẻ','Request sent — Front Desk is processing')}</span>`
+                : `<button type="button" class="outline mc-btn-dark" data-do="request-card">${t('Đăng ký cấp thẻ cứng tại quầy','Request physical card at Reception')}</button>`}
           </div>
+          <small class="mc-policy-note">${t('Lưu ý: Việc in và kích hoạt liên kết thẻ cứng do Quầy Lễ tân thực hiện để đảm bảo bảo mật tài khoản.','Note: Physical card printing and NFC/serial activation are handled exclusively by Front Desk for account security.')}</small>
         </div>
       </section>`;
     }
@@ -1363,7 +1367,8 @@
     AMENITY_ENABLED:'Bật tiện ích',AMENITY_DISABLED:'Ẩn tiện ích',IMAGE_UPLOADED:'Tải ảnh phòng',
     ROOM_TYPE_UPDATED:'Cập nhật hạng phòng',PASSWORD_RESET:'Đặt lại mật khẩu OTP',
     WEBHOOK_PAYMENT_RECEIVED:'Tự động nhận VietQR',SHIFT_ASSIGNED:'Phân ca trực',SHIFT_REMOVED:'Xóa ca trực',
-    MEMBER_CARD_LINKED:'Liên kết thẻ cứng',MEMBER_CARD_ORDERED:'Đặt mua thẻ cứng',
+    MEMBER_CARD_LINKED:'Liên kết thẻ cứng',MEMBER_CARD_ORDERED:'Khách đăng ký thẻ cứng',
+    MEMBER_CARD_ISSUED:'Lễ tân cấp & liên kết thẻ cứng',MEMBER_CARD_REVOKED:'Thu hồi thẻ cứng',
     SETTINGS_UPDATED:'Cập nhật cài đặt',RATE_UPDATED:'Đổi giá phòng'};
   function renderMarketing(){
     const m=state.manage||{vouchers:[],amenities:[],reviews:[],messages:[],activity:[]};
@@ -1462,10 +1467,10 @@
       <a class="gold" href="/api/backup" download>Tải bản sao lưu (.db)</a>
     </div>`);
 
-  const navIcons={marketing:'mark',overview:'grid',rooms:'bed',calendar:'calendar',bookings:'calendar',desk:'account',housekeeping:'mark',assignments:'people',shifts:'clock',reports:'area',staff:'people',settings:'clock',rates:'bed',cashier:'calendar'};
+  const navIcons={marketing:'mark',overview:'grid',rooms:'bed',calendar:'calendar',bookings:'calendar',desk:'account',members:'account',housekeeping:'mark',assignments:'people',shifts:'clock',reports:'area',staff:'people',settings:'clock',rates:'bed',cashier:'calendar'};
   function renderOperations(section) {
     const role=roles[state.adminRole];
-    const titles={overview:state.adminRole==='manager'?'Điều hành ca':'Tổng quan kinh doanh',calendar:'Lịch phòng 14 ngày',shifts:'Lịch ca trực nhân sự',bookings:'Quản lý đặt phòng',desk:'Nhận và trả phòng',
+    const titles={overview:state.adminRole==='manager'?'Điều hành ca':'Tổng quan kinh doanh',calendar:'Lịch phòng 14 ngày',shifts:'Lịch ca trực nhân sự',bookings:'Quản lý đặt phòng',desk:'Nhận và trả phòng',members:'Cấp & quản lý thẻ thành viên',
       housekeeping:state.housekeeperId?'Công việc của tôi':'Buồng phòng',cashier:'Sổ thu trong ngày',reports:'Báo cáo kinh doanh',rates:'Quản lý hạng phòng & Phòng',marketing:'Ưu đãi, đánh giá & liên hệ'};
     const links={...sectionLabels};
     if(state.adminRole==='manager') links.overview='Điều hành ca';
@@ -1476,12 +1481,13 @@
     $('#admin-identity').innerHTML=`<span class="avatar">${escape(profile.name.slice(0,1))}</span><div>${escape(profile.name)}<small>${escape(profile.email)}</small></div>`;
     $('#staff-role').textContent=role.name;
     const cleaningCount=rooms.filter(room=>hasCleaningTask(room)&&ownsCleaningTask(room)).length;
-    $('#admin-nav').innerHTML=role.sections.map(item=>`<a href="#quan-tri/${item}"${item===section?' aria-current="page"':''}>${icon(navIcons[item])}${links[item]}${item==='housekeeping'&&cleaningCount?`<span class="nav-count">${cleaningCount}</span>`:''}</a>`).join('');
+    const pendingCardsCount=(state.members||[]).filter(m=>m.physicalCardUid?.startsWith('ORDERED:')).length;
+    $('#admin-nav').innerHTML=role.sections.map(item=>`<a href="#quan-tri/${item}"${item===section?' aria-current="page"':''}>${icon(navIcons[item])}${links[item]}${item==='housekeeping'&&cleaningCount?`<span class="nav-count">${cleaningCount}</span>`:item==='members'&&pendingCardsCount?`<span class="nav-count">${pendingCardsCount}</span>`:''}</a>`).join('');
     ops=window.createHotelOps({state,rooms,roomTypes,roomStatus,findRoom,roomLabels,bookingLabels,housekeepers,
       dateInput,displayDate,money,escape,icon,action,row,panel,popup,send,saved,badge,metrics,canAccess,processReservation,
-      printReceipt,askConfirm,ui:opView,current:()=>state,reopen:code=>ops.handle('booking:'+code),rerender:route,
+      printReceipt,askConfirm,cardMeta,ui:opView,current:()=>state,reopen:code=>ops.handle('booking:'+code),rerender:route,
       setDesk:status=>{deskStatus=status;selectedBooking=null;}});
-    const sections={overview:dashboard,rooms:ops.board,calendar:ops.calendar,bookings:reservations,desk,housekeeping:ops.tasks,
+    const sections={overview:dashboard,rooms:ops.board,calendar:ops.calendar,bookings:reservations,desk,members:ops.members,housekeeping:ops.tasks,
       assignments:renderAssignments,shifts:ops.shifts,reports:ops.reports,cashier:()=>ops.payments(dateInput()),rates,staff:renderStaff,settings:renderSettings,marketing:renderMarketing};
     const quick=['bookings','desk','rooms','calendar'].includes(section)&&!state.housekeeperId;
     const buttons=quick?ops.btn('new','＋ Tạo đặt phòng','gold'):section==='housekeeping'&&canAccess('assignments')?action('quan-tri/assignments','Phân công'):'';
@@ -1641,6 +1647,14 @@
     }
   };
   $('#admin-content').oninput = e=>{
+    if(e.target.matches('.member-lookup')) {
+      const q=e.target.value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replaceAll('đ','d').trim();
+      document.querySelectorAll('tr[data-member-row]').forEach(tr=>{
+        const hay=tr.dataset.memberRow.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('đ','d');
+        tr.hidden=!hay.includes(q);
+      });
+      return;
+    }
     if(e.target.matches('.lookup,#stay-date,#class-filter')) filterBookings();
   };
   document.addEventListener('keydown',e=>{
@@ -1784,34 +1798,76 @@
       return;
     }
     if(d.do==='flip-card') { $('#member-card-3d')?.classList.toggle('is-flipped'); return; }
-    if(d.do==='print-card') {
-      const t = translate;
-      const { front, back } = cardFacesHtml(profile, true);
-      popup(t('In thẻ thành viên (chuẩn CR80)','Print Membership Card (CR80)'),`<div class="card-print-sheet stack" id="printable-member-card">
-        <p class="no-print">${t('Bản in chuẩn kích thước thẻ ngân hàng 85.6 × 53.98 mm (có vạch cắt). Khi in nhớ bật “Background graphics / Đồ họa nền” để giữ màu đen & chữ vàng.','Standard bank-card size 85.6 × 53.98 mm with crop guides. Enable “Background graphics” in print settings to preserve black & gold.')}</p>
+    if(d.staffPrintCard && ['owner','manager','receptionist'].includes(state.adminRole)) {
+      const target=(state.members||[]).find(m=>m.id===d.staffPrintCard);
+      if(!target) return;
+      const { front, back } = cardFacesHtml(target, true);
+      popup(`In thẻ cứng · ${escape(target.name)}`, `<div class="card-print-sheet stack" id="printable-member-card">
+        <p class="no-print">Bản in dành riêng cho Quầy Lễ tân chuẩn CR80 (85.6 × 53.98 mm, có vạch cắt). Khi in nhớ bật “Background graphics / Đồ họa nền” để giữ đúng màu đen &amp; chữ vàng.</p>
         <div class="card-print-grid">
-          <div class="card-print-slot"><small class="no-print">${t('Mặt trước','Front side')}</small>${front}</div>
-          <div class="card-print-slot"><small class="no-print">${t('Mặt sau','Back side')}</small>${back}</div>
+          <div class="card-print-slot"><small class="no-print">Mặt trước</small>${front}</div>
+          <div class="card-print-slot"><small class="no-print">Mặt sau</small>${back}</div>
         </div>
         <div class="inline no-print">
-          <button type="button" class="gold" data-do="print">${t('In / Lưu PDF 2 mặt','Print / Save PDF')}</button>
-          <button type="button" class="outline" data-do="close">${t('Đóng','Close')}</button>
+          <button type="button" class="gold" data-do="print">In thẻ 2 mặt / Lưu PDF</button>
+          <button type="button" class="outline" data-staff-issue-card="${escape(target.id)}">Liên kết mã thẻ cứng</button>
+          <button type="button" class="outline" data-do="close">Đóng</button>
         </div>
       </div>`);
       hydrateCardQrs();
       return;
     }
-    if(d.do==='link-card') {
-      const t = translate;
-      popup(t('Liên kết hoặc đặt mua thẻ cứng','Link or order physical card'),`<div class="stack link-card-modal">
-        <form id="card-link-form" class="stack box">
-          <h3>${t('1. Liên kết thẻ cứng có sẵn','1. Link an existing physical card')}</h3>
-          <p>${t('Nhập mã Serial / NFC UID in ở mặt sau thẻ cứng Stellarys để đồng bộ điểm thưởng.','Enter the Serial / NFC UID printed on your physical Stellarys card.')}</p>
-          ${field(t('Mã thẻ cứng (6–32 ký tự)','Physical card UID (6–32 chars)'),'serial','text',(profile.physicalCardUid&&!profile.physicalCardUid.startsWith('ORDERED:'))?profile.physicalCardUid:'','required pattern="[A-Za-z0-9\\-]{6,32}" placeholder="VD: ST-NFC-88421"')}
-          <button class="gold">${t('Liên kết ngay','Link card')}</button>
+    if(d.staffIssueCard && ['owner','manager','receptionist'].includes(state.adminRole)) {
+      const target=(state.members||[]).find(m=>m.id===d.staffIssueCard);
+      if(!target) return;
+      const meta=cardMeta(target);
+      const isLinked=Boolean(target.physicalCardUid && !target.physicalCardUid.startsWith('ORDERED:'));
+      const currentReq=target.physicalCardUid?.startsWith('ORDERED:')
+        ? (target.physicalCardUid.includes('METAL')?'Khách yêu cầu: Kim loại đen khắc vàng (450.000đ)':'Khách yêu cầu: PVC đen nhám chữ vàng (150.000đ)')
+        : '';
+      popup(`Kích hoạt & liên kết thẻ cứng · ${escape(target.name)}`, `<div class="stack link-card-modal">
+        <div class="soft stack">
+          <div><strong>${escape(target.name)}</strong> · ${escape(target.email||'')}</div>
+          <div>Số thẻ: <code>${meta.formatted}</code> · Hạng: <strong>${meta.tier.name}</strong> (${meta.pts} pts)</div>
+          ${currentReq?`<div class="mc-req-note">${currentReq}</div>`:''}
+        </div>
+        <form id="staff-issue-form" class="stack">
+          ${field('Mã Serial / NFC UID trên thẻ cứng (6–32 ký tự)','serial','text',isLinked?target.physicalCardUid:'','required pattern="[A-Za-z0-9\\-]{6,32}" placeholder="VD: ST-NFC-88421"')}
+          <div class="inline">
+            <button class="gold" type="submit">${isLinked?'Cập nhật mã thẻ cứng':'Kích hoạt & Liên kết'}</button>
+            <button type="button" class="outline" data-staff-print-card="${escape(target.id)}">Mở bản in 2 mặt</button>
+          </div>
         </form>
+        ${isLinked?`<hr><div class="between"><small>Nếu khách làm mất hoặc hỏng thẻ cũ, thu hồi trước khi cấp thẻ mới.</small><button type="button" class="danger-btn" id="staff-revoke-card">Thu hồi thẻ</button></div>`:''}
+      </div>`);
+      $('#staff-issue-form').onsubmit=ev=>{
+        ev.preventDefault();
+        const serial=String(new FormData(ev.target).get('serial')||'');
+        send('staff/member-card',{action:'issue',userId:target.id,serial},()=>{
+          dialog.close();
+          saved(`Đã kích hoạt & liên kết thẻ cứng ${serial.toUpperCase()} cho ${target.name}.`);
+        });
+      };
+      if($('#staff-revoke-card')) $('#staff-revoke-card').onclick=()=>{
+        askConfirm({
+          title:'Thu hồi thẻ cứng',
+          message:`Gỡ liên kết thẻ cứng ${target.physicalCardUid} khỏi tài khoản ${target.name}?`,
+          confirmText:'Thu hồi',
+          danger:true
+        }).then(ok=>{
+          if(ok) send('staff/member-card',{action:'revoke',userId:target.id},()=>{
+            dialog.close();
+            saved(`Đã thu hồi thẻ cứng của ${target.name}.`);
+          });
+        });
+      };
+      return;
+    }
+    if(d.do==='request-card') {
+      const t = translate;
+      popup(t('Đăng ký cấp thẻ cứng tại quầy Lễ tân','Request physical card at Reception'),`<div class="stack link-card-modal">
+        <p>${t('Thẻ cứng Đen chữ Vàng sẽ được quầy Lễ tân in, kiểm tra thông tin và kích hoạt liên kết trực tiếp với tài khoản của bạn.','Physical Black & Gold cards are printed and activated by Reception directly for your account.')}</p>
         <form id="card-order-form" class="stack box">
-          <h3>${t('2. Đặt mua thẻ cứng Đen chữ Vàng','2. Order Black & Gold physical card')}</h3>
           <label>${t('Chất liệu thẻ','Card material')}<select name="material">
             <option value="PVC_BLACK">${t('Thẻ PVC Đen Nhám chữ Vàng — 150.000đ','Matte Black PVC w/ Gold Foil — 150,000₫')}</option>
             <option value="METAL_BLACK_GOLD">${t('Thẻ Kim Loại Đen khắc Vàng (VIP) — 450.000đ','Engraved Black Metal Gold (VIP) — 450,000₫')}</option>
@@ -1822,26 +1878,17 @@
           </select></label>
           ${field(t('Số điện thoại liên hệ *','Contact phone *'),'phone','tel','','required pattern="[0-9 +]{8,18}"')}
           <div id="card-address-wrap" hidden>${field(t('Địa chỉ giao thẻ','Delivery address'),'address','text','','maxlength="240"')}</div>
-          <button class="gold">${t('Gửi yêu cầu cấp thẻ cứng','Request physical card')}</button>
+          <button class="gold">${t('Gửi yêu cầu cấp thẻ cứng','Submit card request')}</button>
         </form>
       </div>`);
       const delSel = $('#card-delivery-select');
       if (delSel) delSel.onchange = () => { $('#card-address-wrap').hidden = delSel.value !== 'SHIPPING'; };
-      $('#card-link-form').onsubmit = ev => {
-        ev.preventDefault();
-        const serial = String(new FormData(ev.target).get('serial') || '');
-        send('member-card', { action: 'link', serial }, () => {
-          dialog.close();
-          guestNotice = t('Đã liên kết thẻ cứng thành công: ','Physical card linked: ') + serial.toUpperCase();
-          account('tai-khoan');
-        });
-      };
       $('#card-order-form').onsubmit = ev => {
         ev.preventDefault();
         const fd = Object.fromEntries(new FormData(ev.target));
         send('member-card', { action: 'order', ...fd }, () => {
           dialog.close();
-          guestNotice = t('Đã gửi yêu cầu cấp thẻ cứng. Lễ tân sẽ liên hệ xác nhận trong 24 giờ.','Physical card request submitted. Reception will confirm within 24 hours.');
+          guestNotice = t('Đã gửi yêu cầu cấp thẻ cứng. Vui lòng nhận và kích hoạt tại quầy Lễ tân.','Physical card request submitted. Reception will print and activate your card.');
           account('tai-khoan');
         });
       };

@@ -198,11 +198,21 @@ test('Stellarys: separate users, concurrent inventory, staff and payments', asyn
   const firstShiftId = (await state(owner)).shifts[0].id;
   await post(owner,'shifts/delete',{id:firstShiftId});
 
-  // 8. Luxury Black & Gold Member Card auto-generation, link & order
+  // 8. Luxury Black & Gold Member Card: Guest can view & request; only Reception/Manager/Owner can print, issue/link & revoke
   const gCardState = await state(guest);
   assert.match(gCardState.user.memberCardNumber,/^5892\d{12}$/);
-  await post(guest,'member-card',{action:'link',serial:'st-nfc-99881'});
-  assert.equal((await state(guest)).user.physicalCardUid,'ST-NFC-99881');
+  // Guest CANNOT self-link physical card or call staff endpoint
+  await post(guest,'member-card',{action:'link',serial:'st-nfc-99881'},403);
+  await post(guest,'staff/member-card',{action:'issue',userId:gCardState.user.id,serial:'st-nfc-99881'},403);
+  // Guest CAN request physical card issuance
   await post(guest,'member-card',{action:'order',material:'METAL_BLACK_GOLD',delivery:'RECEPTION',phone:'0909123456'});
+  assert.equal((await state(guest)).user.physicalCardUid,'ORDERED:METAL_BLACK_GOLD');
   assert.ok((await state(manager)).manage.messages.some((m:any)=>m.message.includes('METAL_BLACK_GOLD')||m.message.includes('Kim loại đen')));
+  // Receptionist CAN view members list, issue/link physical card, and revoke lost card
+  const staffMembers = (await state(staff)).members;
+  assert.ok(staffMembers.some((m:any)=>m.id===gCardState.user.id));
+  await post(staff,'staff/member-card',{action:'issue',userId:gCardState.user.id,serial:'st-nfc-99881'});
+  assert.equal((await state(guest)).user.physicalCardUid,'ST-NFC-99881');
+  await post(staff,'staff/member-card',{action:'revoke',userId:gCardState.user.id});
+  assert.equal((await state(guest)).user.physicalCardUid,null);
 });

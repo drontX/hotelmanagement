@@ -305,6 +305,57 @@ window.createHotelOps = function(ctx) {
     return myShiftPanel + assignForm + matrixPanel + refTable;
   }
 
+  function members() {
+    const list = state.members || [];
+    const filter = ui.memberFilter || 'all';
+    const pendingList = list.filter(m => m.physicalCardUid?.startsWith('ORDERED:'));
+    const issuedList = list.filter(m => m.physicalCardUid && !m.physicalCardUid.startsWith('ORDERED:'));
+    const totalPts = list.reduce((s, m) => s + (m.points || 0), 0);
+    const filtered = list.filter(m => {
+      if (filter === 'pending') return m.physicalCardUid?.startsWith('ORDERED:');
+      if (filter === 'issued') return m.physicalCardUid && !m.physicalCardUid.startsWith('ORDERED:');
+      return true;
+    });
+    const rows = filtered.map(m => {
+      const meta = ctx.cardMeta ? ctx.cardMeta(m) : { formatted: m.memberCardNumber || '—', tier: { name: 'BLACK MEMBER' }, pts: m.points || 0 };
+      const isPending = m.physicalCardUid?.startsWith('ORDERED:');
+      const isIssued = Boolean(m.physicalCardUid && !isPending);
+      const statusHtml = isPending
+        ? `<span class="status-badge member-status-pending">Chờ cấp · ${m.physicalCardUid.includes('METAL') ? 'Kim loại' : 'PVC'}</span>`
+        : isIssued
+          ? `<span class="status-badge member-status-issued">Đã liên kết · ${esc(m.physicalCardUid)}</span>`
+          : `<span class="status-badge member-status-digital">Chưa cấp thẻ cứng</span>`;
+      return `<tr data-member-row="${esc((m.name + ' ' + (m.email || '') + ' ' + (m.memberCardNumber || '') + ' ' + (m.physicalCardUid || '')).toLowerCase())}">
+        <td><strong>${esc(m.name)}</strong><small>${esc(m.email || '')}${m.phone ? ' · ' + esc(m.phone) : ''}</small></td>
+        <td><strong>${meta.tier.name}</strong><small>${meta.pts.toLocaleString('vi-VN')} pts</small></td>
+        <td class="member-card-code">${esc(meta.formatted)}</td>
+        <td>${statusHtml}</td>
+        <td><div class="inline">
+          <button type="button" class="gold" data-staff-print-card="${esc(m.id)}">In thẻ 2 mặt</button>
+          <button type="button" class="outline" data-staff-issue-card="${esc(m.id)}">${isIssued ? 'Cập nhật thẻ' : 'Liên kết thẻ'}</button>
+        </div></td>
+      </tr>`;
+    }).join('');
+    return `${metrics({
+      'Tổng thành viên': list.length,
+      'Chờ cấp thẻ cứng': pendingList.length,
+      'Đã kích hoạt thẻ cứng': issuedList.length,
+      'Tổng điểm thành viên': totalPts.toLocaleString('vi-VN') + ' pts'
+    })}
+    <div class="between op-tools">
+      <div class="op-tabs">
+        ${Object.entries({ all: 'Tất cả (' + list.length + ')', pending: 'Chờ cấp (' + pendingList.length + ')', issued: 'Đã liên kết (' + issuedList.length + ')' })
+          .map(([k, v]) => btn('memfilter:' + k, v, filter === k ? 'gold' : 'outline')).join('')}
+      </div>
+      <input type="search" class="member-lookup lookup" placeholder="Tìm tên khách, email, số thẻ…">
+    </div>
+    ${panel('Danh sách thẻ thành viên (Quầy Lễ tân quản lý)', `<div class="table-scroll"><table class="booking-table">
+      <thead><tr><th>Khách hàng</th><th>Hạng & Điểm</th><th>Số thẻ (16 số)</th><th>Trạng thái thẻ cứng</th><th>Thao tác Lễ tân</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="5">${hint('Chưa có khách hàng nào trong mục này.')}</td></tr>`}</tbody>
+    </table></div>
+    <p class="op-help shift-note">Khách hàng chỉ có thể xem thẻ điện tử và gửi yêu cầu cấp thẻ. Việc in thẻ 2 mặt (CR80) và kích hoạt mã Serial/NFC trên thẻ cứng do Quầy Lễ tân / Quản lý / Chủ khách sạn thực hiện.</p>`)}`;
+  }
+
   function tasks(){
     const jobs=assigned.filter(pending).sort((a,b)=>Number(due(b))-Number(due(a))||a.floor-b.floor);
     const urgent=jobs.filter(due);
@@ -450,6 +501,7 @@ window.createHotelOps = function(ctx) {
       case 'receipt': return ctx.printReceipt?.(id);
       case 'cal': ui.calStart=id; return rerender();
       case 'shiftweek': ui.shiftWeekStart=id; return rerender();
+      case 'memfilter': ui.memberFilter=id; return rerender();
       case 'bulk': {
         const filter=$('#bulk-floor').value, worker=$('#bulk-worker').value;
         const form=$('#cleaning-assignments');
@@ -464,5 +516,5 @@ window.createHotelOps = function(ctx) {
     return `<div class="op-tools"><div class="inline"><select id="bulk-floor" aria-label="Chọn tầng"><option value="">Toàn khách sạn</option>${[...new Set(rooms.map(r=>r.floor))].map(n=>`<option value="${n}">Tầng ${n}</option>`).join('')}</select>
     <select id="bulk-worker" aria-label="Người phụ trách"><option value="">Bỏ phân công</option>${Object.entries(housekeepers).map(([id,name])=>`<option value="${id}">${esc(name)}</option>`).join('')}</select>${btn('bulk','Chọn theo tầng')}</div><small id="bulk-help">Có thể điều chỉnh từng phòng trước khi lưu.</small></div>`;
   }
-  return {handle,shift,board,calendar,shifts,tasks,reports,bulk,payments,statusStrip,btn};
+  return {handle,shift,board,calendar,shifts,members,tasks,reports,bulk,payments,statusStrip,btn};
 };

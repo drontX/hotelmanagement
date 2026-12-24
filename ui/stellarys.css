@@ -728,3 +728,13 @@ body:has(dialog[open]) { overflow:hidden; }
   .shift-assign-form { grid-template-columns:1fr; }
   .mc-stats { grid-template-columns:1fr; }
 }
+.mc-active-chip,.mc-pending-chip { display:inline-flex; align-items:center; gap:6px; padding:7px 14px; border-radius:999px; font-size:13px; font-weight:600; }
+.mc-active-chip { background:rgba(217,176,97,.18); border:1px solid rgba(217,176,97,.5); color:#f7e2a8; }
+.mc-active-chip code { font-family:ui-monospace,Consolas,monospace; color:#fff; }
+.mc-pending-chip { background:rgba(242,213,144,.12); border:1px dashed rgba(242,213,144,.55); color:#f3d896; }
+.mc-policy-note { color:#cfc19f; font-size:12.5px; line-height:1.45; }
+.mc-req-note { color:#7a4e08; font-weight:600; background:#fef3d6; padding:6px 10px; border-radius:6px; font-size:13px; }
+.member-card-code { font-family:ui-monospace,'Courier New',monospace; font-size:13.5px; letter-spacing:.08em; color:var(--pine); white-space:nowrap; }
+.member-status-pending { background:#fef3d6; color:#754705; border:1px solid #eed49a; }
+.member-status-issued { background:#e0f1ea; color:#104f3b; border:1px solid #b4dbc9; }
+.member-status-digital { background:var(--canvas); color:var(--muted); border:1px solid var(--line); }
