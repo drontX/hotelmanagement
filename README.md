@@ -2,9 +2,20 @@
 
 ## Chạy website và API trên máy tính
 
-Dùng Node.js 22 và npm. Tại thư mục gốc, chạy `npm install` nếu chưa cài thư viện, rồi chạy `npm start`. Mở [Stellarys](http://127.0.0.1:4000). Lệnh này đồng bộ schema SQLite và khởi động Express phục vụ cả giao diện `index.html`, thư mục `ui` và API. Dùng Ctrl+C để dừng phiên chạy trong terminal. Mở file HTML trực tiếp sẽ chuyển đến máy chủ mặc định.
+Dùng Node.js 22 và npm. Tại thư mục gốc, chạy `npm install` nếu chưa cài thư viện, rồi chạy `npm start`. Mở [Stellarys](http://127.0.0.1:4000). Lệnh này đồng bộ schema SQLite, tạo các tài khoản demo nếu chưa có và khởi động Express phục vụ cả giao diện `index.html`, thư mục `ui` và API. Dùng Ctrl+C để dừng phiên chạy trong terminal. Mở file HTML trực tiếp sẽ chuyển đến máy chủ mặc định.
 
-- Khi chưa có chủ khách sạn, mở **`backend/.owner-setup.html`** trên máy chủ và bấm liên kết để tự đặt email và mật khẩu. Giữ tệp này riêng tư. Liên kết chỉ dùng được khi chưa có chủ và sẽ thay đổi sau mỗi lần khởi động máy chủ.
+- Tài khoản demo chỉ được tạo khi chạy với SQLite local; mật khẩu mặc định là `Demo12345!`:
+
+  | Vai trò | Email |
+  | --- | --- |
+  | Chủ khách sạn | `chu@stellarys.test` |
+  | Quản lý | `quanly@stellarys.test` |
+  | Lễ tân | `letan@stellarys.test` |
+  | Buồng phòng | `buongphong@stellarys.test` |
+  | Khách lưu trú | `khach@stellarys.test` |
+
+  Chỉ dùng các tài khoản này để thử nghiệm local. Seeder chỉ thêm tài khoản khi database chưa có người dùng nào, không ghi đè mật khẩu đã tồn tại. Đổi mật khẩu trước khi cho người khác truy cập máy chủ.
+- Với môi trường không dùng SQLite, khi chưa có chủ khách sạn, mở **`backend/.owner-setup.html`** trên máy chủ và bấm liên kết để tự đặt email và mật khẩu. Giữ tệp này riêng tư. Liên kết chỉ dùng được khi chưa có chủ và sẽ thay đổi sau mỗi lần khởi động máy chủ.
 - Đăng ký thông thường chỉ tạo tài khoản khách. Chủ khách sạn mở **Nhân sự** để tạo hoặc khóa tài khoản lễ tân, quản lý và nhân viên vệ sinh. Người dùng đổi mật khẩu tại **Đơn của tôi** hoặc thanh bên vận hành.
 - Các tab cùng trình duyệt dùng chung phiên. Để thử nhiều tài khoản cùng lúc, dùng các hồ sơ trình duyệt riêng. Dữ liệu được kiểm tra lại sau mỗi 5 giây khi tab hoạt động. Nếu đang chỉnh biểu mẫu, lưu hoặc tải lại để xem dữ liệu mới.
 - SQLite lưu tại `backend/prisma/hotel.db`. Dừng máy chủ trước khi sao lưu tệp này. Không đưa cơ sở dữ liệu hoặc liên kết thiết lập lên Git. Dữ liệu mẫu từ localStorage không được tự động nhập.

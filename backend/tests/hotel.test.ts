@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import {createApp} from '../src/api';
-import {db,initialize,today,day,dateText} from '../src/hotel';
+import {db,initialize,seedDemoAccounts,today,day,dateText} from '../src/hotel';
 
 test('Stellarys: separate users, concurrent inventory, staff and payments', async t=>{
   assert.match(process.env.DATABASE_URL||'',/^file:\.\/test-[\da-f-]+\.db$/);
@@ -17,6 +17,23 @@ test('Stellarys: separate users, concurrent inventory, staff and payments', asyn
   const post=(client:ReturnType<typeof agent>,path:string,data:object={},code=200)=>
     client.post('/api/'+path).set('X-Stellarys','1').send(data).expect(code);
   const state=async (client:ReturnType<typeof agent>)=>(await client.get('/api/state').expect(200)).body;
+
+  await seedDemoAccounts();
+  await seedDemoAccounts();
+  for(const [email,role] of [
+    ['chu@stellarys.test','owner'],
+    ['quanly@stellarys.test','manager'],
+    ['letan@stellarys.test','receptionist'],
+    ['buongphong@stellarys.test','housekeeping'],
+    ['khach@stellarys.test','guest']
+  ]) {
+    const demo=agent();
+    await post(demo,'login',{email,password:'Demo12345!'});
+    assert.equal((await state(demo)).user.role,role);
+  }
+  assert.equal(await db.user.count({where:{email:{endsWith:'@stellarys.test'}}}),5);
+  await db.user.deleteMany({where:{email:{endsWith:'@stellarys.test'}}});
+
   await post(owner,'register',{...login('owner'),setup:'setup-test'});
   await post(second,'register',{...login('other'),setup:'setup-test'},409);
   await post(guest,'register',{...login('guest'),role:'owner'});

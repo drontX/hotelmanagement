@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '../generated/prisma';
 import { randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 
 export const hotelId = 'stellarys';
@@ -265,6 +266,15 @@ export function calculateRoomPricing(params: PricingInput): PricingBreakdown {
   };
 }
 
+const demoAccounts = [
+  { name: 'Chủ khách sạn', email: 'chu@stellarys.test', role: 'owner' },
+  { name: 'Quản lý', email: 'quanly@stellarys.test', role: 'manager', staffRole: 'manager' },
+  { name: 'Lễ tân', email: 'letan@stellarys.test', role: 'receptionist', staffRole: 'receptionist' },
+  { name: 'Buồng phòng', email: 'buongphong@stellarys.test', role: 'housekeeping', staffRole: 'housekeeping' },
+  { name: 'Khách lưu trú', email: 'khach@stellarys.test', role: 'guest' }
+] as const;
+const demoPassword = 'Demo12345!';
+
 export async function initialize(): Promise<void> {
   if (!(await db.hotel.findUnique({ where: { id: hotelId } }))) {
     await createHotel();
@@ -409,6 +419,24 @@ async function createHotel(): Promise<void> {
       }))
     });
   });
+}
+
+export async function seedDemoAccounts() {
+  if (await db.user.count()) return;
+  for (const account of demoAccounts) {
+    if (await db.user.findUnique({where:{email:account.email},select:{id:true}})) continue;
+    const data = {
+      name:account.name,
+      email:account.email,
+      role:account.role,
+      password:await bcrypt.hash(demoPassword,12)
+    };
+    if ('staffRole' in account) {
+      await db.user.create({data:{...data,staff:{create:{hotelId,staffRole:account.staffRole}}}});
+    } else {
+      await db.user.create({data});
+    }
+  }
 }
 
 // Take the SQLite writer lock before reading availability or status.
