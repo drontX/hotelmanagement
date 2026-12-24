@@ -43,7 +43,7 @@ const cli = path.join(path.dirname(require.resolve('prisma/package.json')), 'bui
 const fs = require('node:fs');
 const generated = path.resolve(__dirname, 'generated/prisma/schema.prisma');
 if (!fs.existsSync(generated) || fs.statSync('prisma/schema.sqlite.prisma').mtimeMs > fs.statSync(generated).mtimeMs ||
-    !fs.readFileSync(generated,'utf8').includes('model Voucher')) run(cli,'generate',schema);
+    !fs.readFileSync(generated,'utf8').includes('model ShiftAssignment')) run(cli,'generate',schema);
 // SQLite on Windows needs the file to exist before the first schema push.
 fs.closeSync(fs.openSync(path.join('prisma',path.basename(process.env.DATABASE_URL)),'a'));
 run(cli, 'db', 'push', schema, '--skip-generate');

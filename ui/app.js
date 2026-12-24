@@ -84,13 +84,13 @@
   const roomLabels = { EMPTY: 'Trống', OCCUPIED: 'Đang có khách', NEEDS_CLEANING: 'Cần dọn', CLEANING: 'Đang dọn', MAINTENANCE: 'Bảo trì' };
   const cleaningOptions = { NEEDS_CLEANING: 'Cần dọn', CLEANING: 'Đang dọn', EMPTY: 'Đã dọn' };
   const bookingLabels = { PENDING: 'Chờ nhận phòng', CHECKED_IN: 'Đang lưu trú', CHECKED_OUT: 'Đã trả phòng', CANCELED: 'Đã hủy' };
-  const sectionLabels = { overview: 'Tổng quan', rooms: 'Sơ đồ phòng', calendar: 'Lịch phòng', bookings: 'Đặt phòng', desk: 'Nhận / trả phòng', housekeeping: 'Buồng phòng', assignments: 'Phân công vệ sinh', rates: 'Hạng phòng & Phòng', cashier: 'Sổ thu', reports: 'Báo cáo', marketing: 'Ưu đãi & Phản hồi', staff: 'Nhân sự', settings: 'Cài đặt' };
+  const sectionLabels = { overview: 'Tổng quan', rooms: 'Sơ đồ phòng', calendar: 'Lịch phòng', bookings: 'Đặt phòng', desk: 'Nhận / trả phòng', housekeeping: 'Buồng phòng', assignments: 'Phân công vệ sinh', shifts: 'Ca trực', rates: 'Hạng phòng & Phòng', cashier: 'Sổ thu', reports: 'Báo cáo', marketing: 'Ưu đãi & Phản hồi', staff: 'Nhân sự', settings: 'Cài đặt' };
 
   const roles = {
     guest: { title: 'Guest', name: 'Khách lưu trú', description: 'Xem phòng, đặt phòng và tra cứu đơn của bạn.' },
-    manager: { title: 'Manager', name: 'Quản lý', description: 'Phân công vệ sinh, theo dõi vận hành và xem báo cáo.', sections: ['overview', 'rooms', 'calendar', 'bookings', 'desk', 'housekeeping', 'assignments', 'rates', 'cashier', 'reports', 'marketing'] },
-    receptionist: { title: 'Receptionist', name: 'Lễ tân', description: 'Quản lý đặt phòng, nhận phòng và trả phòng cho khách.', sections: ['bookings', 'desk', 'rooms', 'calendar', 'cashier'] },
-    housekeeping: { title: 'Housekeeping', name: 'Nhân viên vệ sinh', description: 'Nhận thông báo và cập nhật những phòng được phân công.', sections: ['housekeeping', 'rooms'] },
+    manager: { title: 'Manager', name: 'Quản lý', description: 'Phân công vệ sinh, theo dõi vận hành và xem báo cáo.', sections: ['overview', 'rooms', 'calendar', 'bookings', 'desk', 'housekeeping', 'assignments', 'shifts', 'rates', 'cashier', 'reports', 'marketing'] },
+    receptionist: { title: 'Receptionist', name: 'Lễ tân', description: 'Quản lý đặt phòng, nhận phòng và trả phòng cho khách.', sections: ['bookings', 'desk', 'rooms', 'calendar', 'shifts', 'cashier'] },
+    housekeeping: { title: 'Housekeeping', name: 'Nhân viên vệ sinh', description: 'Nhận thông báo và cập nhật những phòng được phân công.', sections: ['housekeeping', 'rooms', 'shifts'] },
     owner: { title: 'Owner / Admin', name: 'Chủ khách sạn', description: 'Quản lý vận hành, nhân sự và cấu hình.', sections: Object.keys(sectionLabels) },
   };
 
@@ -110,7 +110,7 @@
 
 
   let state, profile={}, housekeepers={};
-  const opView={month:dateInput().slice(0,7),floor:'',status:'',jobs:'all',calStart:dateInput()};
+  const opView={month:dateInput().slice(0,7),floor:'',status:'',jobs:'all',calStart:dateInput(),shiftWeekStart:dateInput()};
   let ops;
   let searched=false, guestNotice='', operationsNotice='', selectedTypeId=null;
   let openAssignmentFloors=new Set([1]);
@@ -1012,6 +1012,96 @@
       ${detail?`<hr>${item.discount?row(t('Ưu đãi / Voucher','Discount / Voucher'),'−'+money(item.discount)):''}${(item.charges||[]).map(c=>row(escape(c.label),money(c.amount))).join('')}${row(t('Tổng chi phí lưu trú','Total stay cost'),money(item.total))}<p>${paymentDetail(item)}</p><p>${escape(item.preferences)} ${escape(item.note)}</p>`:''}</article>`;
   }
 
+  function memberLogoSvg() {
+    return `<svg class="mc-logo-svg" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <circle cx="20" cy="20" r="18" stroke="url(#mcGoldGrad)" stroke-width="1.2"/>
+      <path d="M20 6L23.2 16.8L34 20L23.2 23.2L20 34L16.8 23.2L6 20L16.8 16.8L20 6Z" fill="url(#mcGoldGrad)"/>
+      <circle cx="20" cy="20" r="3" fill="#0c0e10"/>
+      <defs><linearGradient id="mcGoldGrad" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#f7e2a8"/><stop offset=".5" stop-color="#d4a652"/><stop offset="1" stop-color="#a87928"/>
+      </linearGradient></defs>
+    </svg>`;
+  }
+  function chipSvg() {
+    return `<svg class="mc-chip-svg" viewBox="0 0 44 32" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="42" height="30" rx="5" fill="url(#chipGrad)" stroke="#b88b3a" stroke-width="1"/>
+      <path d="M1 12h13v8H1M30 12h13v8H30M14 1v30M30 1v30M14 16h16" stroke="#6c4d14" stroke-width="1" stroke-opacity=".65"/>
+      <defs><linearGradient id="chipGrad" x1="0" y1="0" x2="44" y2="32" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#f4dca0"/><stop offset=".45" stop-color="#d6a955"/><stop offset="1" stop-color="#9e7226"/>
+      </linearGradient></defs>
+    </svg>`;
+  }
+  function nfcSvg() {
+    return `<svg class="mc-nfc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <path d="M7.5 16.5a6.5 6.5 0 0 1 0-9"/><path d="M11 19a10 10 0 0 1 0-14"/><path d="M14.5 21.2a13.5 13.5 0 0 1 0-18.4"/>
+    </svg>`;
+  }
+  function cardMeta(u) {
+    const raw = (u.memberCardNumber || '5892000000000000').replace(/\D/g, '').padEnd(16, '0').slice(0, 16);
+    const formatted = raw.replace(/(.{4})/g, '$1  ').trim();
+    const cvv = String(100 + ((Number(raw.slice(-6)) * 7 + 13) % 899));
+    const pts = u.points || 0;
+    const tier = pts >= 2000
+      ? { name: 'ROYAL BLACK', next: null, pct: 100, need: 0 }
+      : pts >= 500
+        ? { name: 'GOLD ELITE', next: 'ROYAL BLACK', pct: Math.min(100, Math.round(((pts - 500) / 1500) * 100)), need: 2000 - pts }
+        : { name: 'BLACK MEMBER', next: 'GOLD ELITE', pct: Math.min(100, Math.round((pts / 500) * 100)), need: 500 - pts };
+    return { raw, formatted, cvv, exp: '12/29', pts, tier };
+  }
+  function cardFacesHtml(u, isStatic = false) {
+    const m = cardMeta(u);
+    const hotelName = escape((state.settings.name || 'STELLARYS HOTEL').toUpperCase());
+    const holder = escape((u.name || 'STELLARYS GUEST').toUpperCase());
+    const linkBadge = u.physicalCardUid
+      ? (u.physicalCardUid.startsWith('ORDERED:')
+        ? (lang === 'en' ? 'Physical card requested' : 'Đang chờ cấp thẻ cứng')
+        : (lang === 'en' ? 'Linked: ' : 'Đã liên kết: ') + escape(u.physicalCardUid))
+      : (lang === 'en' ? 'Digital · Ready to print' : 'Thẻ điện tử · Sẵn sàng in');
+    const faceCls = isStatic ? 'mc-face mc-face-static' : 'mc-face';
+    const front = `<div class="${faceCls} mc-front">
+      <div class="mc-top">
+        <div class="mc-brand">${memberLogoSvg()}<div><strong>${hotelName}</strong><small>HOTEL &amp; RETREAT · PRIVILEGE</small></div></div>
+        <div class="mc-tier-wrap"><span class="mc-tier">${m.tier.name}</span>${nfcSvg()}</div>
+      </div>
+      <div class="mc-mid">${chipSvg()}<div class="mc-emblem-lines" aria-hidden="true"><span></span><span></span></div></div>
+      <div class="mc-bottom">
+        <div class="mc-holder"><small>${lang === 'en' ? 'MEMBER NAME' : 'CHỦ THẺ'}</small><strong>${holder}</strong></div>
+        <div class="mc-points"><small>${lang === 'en' ? 'BALANCE' : 'ĐIỂM TÍCH LŨY'}</small><strong>${m.pts.toLocaleString('vi-VN')} <span>PTS</span></strong></div>
+      </div>
+    </div>`;
+    const back = `<div class="${faceCls} mc-back">
+      <div class="mc-stripe" aria-hidden="true"></div>
+      <div class="mc-back-body">
+        <div class="mc-sig-row">
+          <div class="mc-sig-strip"><span>AUTHORIZED SIGNATURE</span><em>${holder}</em></div>
+          <div class="mc-cvv"><small>CVV</small><strong>${m.cvv}</strong></div>
+        </div>
+        <div class="mc-number-block">
+          <small>${lang === 'en' ? 'CARD NUMBER' : 'SỐ THẺ THÀNH VIÊN'}</small>
+          <div class="mc-number">${m.formatted}</div>
+        </div>
+        <div class="mc-back-foot">
+          <div class="mc-back-meta">
+            <span><small>VALID THRU</small><strong>${m.exp}</strong></span>
+            <span><small>CONCIERGE</small><strong>${escape(state.settings.phone || '028 3822 8899')}</strong></span>
+            <small class="mc-link-status">${linkBadge}</small>
+          </div>
+          <div class="mc-qr" data-card-qr="${escape(m.raw)}"></div>
+        </div>
+      </div>
+    </div>`;
+    return { front, back, meta: m };
+  }
+  async function hydrateCardQrs() {
+    const boxes = document.querySelectorAll('[data-card-qr]');
+    if (!boxes.length) return;
+    const raw = boxes[0].dataset.cardQr;
+    try {
+      const { svg } = await api(`qr?kind=checkin&code=${encodeURIComponent('STELLARYS-CARD:' + raw)}`);
+      boxes.forEach(el => { el.innerHTML = svg; });
+    } catch {}
+  }
+
   function account(hash) {
     const t = translate;
     const items = state.bookings.filter(b=>b.isGuest).reverse();
@@ -1034,16 +1124,60 @@
     }
     const tabs = {all:t('Tất cả','All'),PENDING:bookingLabel('PENDING'),CHECKED_IN:bookingLabel('CHECKED_IN'),CHECKED_OUT:bookingLabel('CHECKED_OUT'),CANCELED:bookingLabel('CANCELED')};
     const ptsLog = (state.pointHistory || []);
+    let memberHub = '';
+    if (profile.role === 'guest') {
+      const { front, back, meta } = cardFacesHtml(profile, false);
+      const completed = items.filter(i => i.status === 'CHECKED_OUT').length;
+      const tierMsg = meta.tier.next
+        ? t(`Còn ${meta.tier.need.toLocaleString('vi-VN')} điểm để lên hạng ${meta.tier.next}`, `${meta.tier.need.toLocaleString('vi-VN')} pts away from ${meta.tier.next}`)
+        : t('Bạn đang ở hạng thành viên cao nhất', 'You have reached our highest membership tier');
+      memberHub = `<section class="member-hub">
+        <div class="mc-stage stack">
+          <div class="mc-scene" id="member-card-scene" role="button" tabindex="0" aria-label="${t('Chạm để xoay thẻ thành viên','Tap to flip membership card')}">
+            <div class="mc-card" id="member-card-3d">${front}${back}</div>
+          </div>
+          <small class="mc-hint">${t('Chạm vào thẻ để xoay mặt trước / mặt sau','Tap card to flip front / back')}</small>
+        </div>
+        <div class="member-summary stack">
+          <div class="between">
+            <div><small>${t('THẺ THÀNH VIÊN STELLARYS','STELLARYS PRIVILEGE CARD')}</small><h2>${meta.tier.name}</h2></div>
+            <span class="mc-pts-pill">${meta.pts.toLocaleString('vi-VN')} ${t('điểm','pts')} ≈ ${money(meta.pts * 1000)}</span>
+          </div>
+          <div class="mc-progress-wrap">
+            <div class="mc-progress-track"><span style="width:${meta.tier.pct}%"></span></div>
+            <small>${tierMsg}</small>
+          </div>
+          <div class="mc-stats">
+            <div><small>${t('SỐ THẺ','CARD NUMBER')}</small><strong class="mc-stat-num">${meta.formatted}</strong></div>
+            <div><small>${t('KỲ NGHỈ HOÀN TẤT','COMPLETED STAYS')}</small><strong>${completed}</strong></div>
+          </div>
+          <div class="inline mc-actions">
+            <button type="button" class="gold mc-btn-gold" data-do="flip-card">${t('Xoay mặt thẻ','Flip card')}</button>
+            <button type="button" class="outline mc-btn-dark" data-do="print-card">${t('In thẻ cứng (2 mặt)','Print card (2 sides)')}</button>
+            <button type="button" class="outline mc-btn-dark" data-do="link-card">${t('Liên kết / Mua thẻ cứng','Link / Order physical card')}</button>
+          </div>
+        </div>
+      </section>`;
+    }
     const ptsCard = profile.role==='guest' ? `<section class="box stack points-history-card">
-      <div class="between"><h3>${t('Điểm thành viên Stellarys','Stellarys Loyalty Points')}</h3><span class="review-pill">${profile.points||0} ${t('điểm','pts')} ≈ ${money((profile.points||0)*1000)}</span></div>
+      <div class="between"><h3>${t('Lịch sử tích & đổi điểm','Points History')}</h3><span class="review-pill">${profile.points||0} ${t('điểm','pts')} ≈ ${money((profile.points||0)*1000)}</span></div>
       <p>${t('Tích 1 điểm cho mỗi 10.000đ khi trả phòng. Dùng trực tiếp ở bước Đặt phòng để giảm tối đa 30% tiền phòng.','Earn 1 point per 10,000₫ upon check-out. Redeem directly at checkout for up to 30% off room charges.')}</p>
       ${ptsLog.length ? `<div class="stack">${ptsLog.slice(0,8).map(p=>`<div class="between pts-row"><span><strong>${escape(p.description)}</strong><small>${new Date(p.createdAt).toLocaleDateString('vi-VN')}</small></span><b class="${p.points>=0?'green':''}">${p.points>=0?'+':''}${p.points} ${t('điểm','pts')}</b></div>`).join('')}</div>` : `<small>${t('Chưa có giao dịch điểm nào.','No point transactions yet.')}</small>`}
     </section>` : '';
-    $('#page').innerHTML = `<small>${t('Tài khoản / Đơn của tôi','Account / My stays')}</small><div class="between"><h1>${t('Kỳ nghỉ của tôi','My stays')}</h1><div class="inline">${profile.role==='guest'?`<span class="review-pill">${profile.points||0} ${t('điểm thành viên','member pts')}</span>`:''}<button class="outline" data-do="password">${t('Đổi mật khẩu','Change password')}</button></div></div><p>${t('Theo dõi, quản lý và tìm lại những chuyến đi của bạn.','Track, manage, and review your reservations.')}</p>
-      ${guestNotice?message(guestNotice):''}<div class="inline">${Object.entries(tabs).map(([key,title])=>`<button class="${tab===key?'gold':'outline'}" data-tab="${key}">${title} (${items.filter(i=>key==='all'||i.status===key).length})</button>`).join('')}</div>
+    $('#page').innerHTML = `<small>${t('Tài khoản / Đơn của tôi','Account / My stays')}</small><div class="between"><h1>${t('Kỳ nghỉ của tôi','My stays')}</h1><div class="inline"><button class="outline" data-do="password">${t('Đổi mật khẩu','Change password')}</button></div></div><p>${t('Theo dõi kỳ nghỉ, điểm thưởng và thẻ thành viên Stellarys của bạn.','Track your reservations, loyalty points, and Stellarys Privilege Card.')}</p>
+      ${guestNotice?message(guestNotice):''}
+      ${memberHub}
+      <div class="inline">${Object.entries(tabs).map(([key,title])=>`<button class="${tab===key?'gold':'outline'}" data-tab="${key}">${title} (${items.filter(i=>key==='all'||i.status===key).length})</button>`).join('')}</div>
       ${items.filter(i=>tab==='all'||i.status===tab).map(i=>orderCard(i)).join('') || `<p>${t('Chưa có đơn trong mục này.','No bookings in this category.')}</p>`}
       ${ptsCard}
       <div class="box between">${t('Bạn cần hỗ trợ về kỳ nghỉ của bạn?','Need help with your stay?')}${action('booking-policy',t('Chính sách lưu trú →','Stay policy →'),'text-button')}</div>`;
+    if (profile.role === 'guest') {
+      const scene = $('#member-card-scene');
+      const toggleFlip = () => $('#member-card-3d')?.classList.toggle('is-flipped');
+      scene?.addEventListener('click', toggleFlip);
+      scene?.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggleFlip(); } });
+      hydrateCardQrs();
+    }
   }
 
 
@@ -1228,7 +1362,9 @@
     VOUCHER_DISABLED:'Tắt mã khuyến mãi',AMENITY_CREATED:'Thêm tiện ích',AMENITY_UPDATED:'Cập nhật tiện ích',
     AMENITY_ENABLED:'Bật tiện ích',AMENITY_DISABLED:'Ẩn tiện ích',IMAGE_UPLOADED:'Tải ảnh phòng',
     ROOM_TYPE_UPDATED:'Cập nhật hạng phòng',PASSWORD_RESET:'Đặt lại mật khẩu OTP',
-    WEBHOOK_PAYMENT_RECEIVED:'Tự động nhận VietQR',SETTINGS_UPDATED:'Cập nhật cài đặt',RATE_UPDATED:'Đổi giá phòng'};
+    WEBHOOK_PAYMENT_RECEIVED:'Tự động nhận VietQR',SHIFT_ASSIGNED:'Phân ca trực',SHIFT_REMOVED:'Xóa ca trực',
+    MEMBER_CARD_LINKED:'Liên kết thẻ cứng',MEMBER_CARD_ORDERED:'Đặt mua thẻ cứng',
+    SETTINGS_UPDATED:'Cập nhật cài đặt',RATE_UPDATED:'Đổi giá phòng'};
   function renderMarketing(){
     const m=state.manage||{vouchers:[],amenities:[],reviews:[],messages:[],activity:[]};
     const reviewStatus={PENDING:'Chờ duyệt',APPROVED:'Đang hiển thị',HIDDEN:'Đã ẩn'};
@@ -1326,10 +1462,10 @@
       <a class="gold" href="/api/backup" download>Tải bản sao lưu (.db)</a>
     </div>`);
 
-  const navIcons={marketing:'mark',overview:'grid',rooms:'bed',calendar:'calendar',bookings:'calendar',desk:'account',housekeeping:'mark',assignments:'people',reports:'area',staff:'people',settings:'clock',rates:'bed',cashier:'calendar'};
+  const navIcons={marketing:'mark',overview:'grid',rooms:'bed',calendar:'calendar',bookings:'calendar',desk:'account',housekeeping:'mark',assignments:'people',shifts:'clock',reports:'area',staff:'people',settings:'clock',rates:'bed',cashier:'calendar'};
   function renderOperations(section) {
     const role=roles[state.adminRole];
-    const titles={overview:state.adminRole==='manager'?'Điều hành ca':'Tổng quan kinh doanh',calendar:'Lịch phòng 14 ngày',bookings:'Quản lý đặt phòng',desk:'Nhận và trả phòng',
+    const titles={overview:state.adminRole==='manager'?'Điều hành ca':'Tổng quan kinh doanh',calendar:'Lịch phòng 14 ngày',shifts:'Lịch ca trực nhân sự',bookings:'Quản lý đặt phòng',desk:'Nhận và trả phòng',
       housekeeping:state.housekeeperId?'Công việc của tôi':'Buồng phòng',cashier:'Sổ thu trong ngày',reports:'Báo cáo kinh doanh',rates:'Quản lý hạng phòng & Phòng',marketing:'Ưu đãi, đánh giá & liên hệ'};
     const links={...sectionLabels};
     if(state.adminRole==='manager') links.overview='Điều hành ca';
@@ -1346,12 +1482,23 @@
       printReceipt,askConfirm,ui:opView,current:()=>state,reopen:code=>ops.handle('booking:'+code),rerender:route,
       setDesk:status=>{deskStatus=status;selectedBooking=null;}});
     const sections={overview:dashboard,rooms:ops.board,calendar:ops.calendar,bookings:reservations,desk,housekeeping:ops.tasks,
-      assignments:renderAssignments,reports:ops.reports,cashier:()=>ops.payments(dateInput()),rates,staff:renderStaff,settings:renderSettings,marketing:renderMarketing};
+      assignments:renderAssignments,shifts:ops.shifts,reports:ops.reports,cashier:()=>ops.payments(dateInput()),rates,staff:renderStaff,settings:renderSettings,marketing:renderMarketing};
     const quick=['bookings','desk','rooms','calendar'].includes(section)&&!state.housekeeperId;
     const buttons=quick?ops.btn('new','＋ Tạo đặt phòng','gold'):section==='housekeeping'&&canAccess('assignments')?action('quan-tri/assignments','Phân công'):'';
     $('#admin-content').innerHTML=`<header class="operations-title between"><div><h1>${titles[section]||links[section]}</h1></div>
-      <div class="inline">${section==='bookings'||section==='cashier'?ops.btn('print','In danh sách'):''}${buttons}</div></header>
+      <div class="inline">${section==='bookings'||section==='cashier'||section==='shifts'?ops.btn('print','In danh sách'):''}${buttons}</div></header>
       ${operationsNotice?`<p id="operations-notice" class="reservation-notice" role="status" tabindex="-1">${escape(operationsNotice)}</p>`:''}${sections[section]()}`;
+    const staffSel=$('#shift-staff-select');
+    if(staffSel) {
+      const syncShiftOptions=()=>{
+        const opt=staffSel.selectedOptions[0];
+        const r=opt?.dataset.role||'';
+        const defs=(state.shiftDefinitions||[]).filter(d=>d.departments.includes(r));
+        const typeSel=$('#shift-type-select');
+        if(typeSel) typeSel.innerHTML=defs.map(d=>`<option value="${d.code}">${escape(d.label)} (${escape(d.time)})</option>`).join('');
+      };
+      staffSel.onchange=syncShiftOptions;
+    }
   }
 
   function route() {
@@ -1636,6 +1783,81 @@
       setTimeout(()=>ops?.handle('booking:'+d.toastBooking), 80);
       return;
     }
+    if(d.do==='flip-card') { $('#member-card-3d')?.classList.toggle('is-flipped'); return; }
+    if(d.do==='print-card') {
+      const t = translate;
+      const { front, back } = cardFacesHtml(profile, true);
+      popup(t('In thẻ thành viên (chuẩn CR80)','Print Membership Card (CR80)'),`<div class="card-print-sheet stack" id="printable-member-card">
+        <p class="no-print">${t('Bản in chuẩn kích thước thẻ ngân hàng 85.6 × 53.98 mm (có vạch cắt). Khi in nhớ bật “Background graphics / Đồ họa nền” để giữ màu đen & chữ vàng.','Standard bank-card size 85.6 × 53.98 mm with crop guides. Enable “Background graphics” in print settings to preserve black & gold.')}</p>
+        <div class="card-print-grid">
+          <div class="card-print-slot"><small class="no-print">${t('Mặt trước','Front side')}</small>${front}</div>
+          <div class="card-print-slot"><small class="no-print">${t('Mặt sau','Back side')}</small>${back}</div>
+        </div>
+        <div class="inline no-print">
+          <button type="button" class="gold" data-do="print">${t('In / Lưu PDF 2 mặt','Print / Save PDF')}</button>
+          <button type="button" class="outline" data-do="close">${t('Đóng','Close')}</button>
+        </div>
+      </div>`);
+      hydrateCardQrs();
+      return;
+    }
+    if(d.do==='link-card') {
+      const t = translate;
+      popup(t('Liên kết hoặc đặt mua thẻ cứng','Link or order physical card'),`<div class="stack link-card-modal">
+        <form id="card-link-form" class="stack box">
+          <h3>${t('1. Liên kết thẻ cứng có sẵn','1. Link an existing physical card')}</h3>
+          <p>${t('Nhập mã Serial / NFC UID in ở mặt sau thẻ cứng Stellarys để đồng bộ điểm thưởng.','Enter the Serial / NFC UID printed on your physical Stellarys card.')}</p>
+          ${field(t('Mã thẻ cứng (6–32 ký tự)','Physical card UID (6–32 chars)'),'serial','text',(profile.physicalCardUid&&!profile.physicalCardUid.startsWith('ORDERED:'))?profile.physicalCardUid:'','required pattern="[A-Za-z0-9\\-]{6,32}" placeholder="VD: ST-NFC-88421"')}
+          <button class="gold">${t('Liên kết ngay','Link card')}</button>
+        </form>
+        <form id="card-order-form" class="stack box">
+          <h3>${t('2. Đặt mua thẻ cứng Đen chữ Vàng','2. Order Black & Gold physical card')}</h3>
+          <label>${t('Chất liệu thẻ','Card material')}<select name="material">
+            <option value="PVC_BLACK">${t('Thẻ PVC Đen Nhám chữ Vàng — 150.000đ','Matte Black PVC w/ Gold Foil — 150,000₫')}</option>
+            <option value="METAL_BLACK_GOLD">${t('Thẻ Kim Loại Đen khắc Vàng (VIP) — 450.000đ','Engraved Black Metal Gold (VIP) — 450,000₫')}</option>
+          </select></label>
+          <label>${t('Hình thức nhận thẻ','Delivery method')}<select name="delivery" id="card-delivery-select">
+            <option value="RECEPTION">${t('Nhận trực tiếp tại quầy lễ tân','Pick up at reception')}</option>
+            <option value="SHIPPING">${t('Giao tận nơi','Home delivery')}</option>
+          </select></label>
+          ${field(t('Số điện thoại liên hệ *','Contact phone *'),'phone','tel','','required pattern="[0-9 +]{8,18}"')}
+          <div id="card-address-wrap" hidden>${field(t('Địa chỉ giao thẻ','Delivery address'),'address','text','','maxlength="240"')}</div>
+          <button class="gold">${t('Gửi yêu cầu cấp thẻ cứng','Request physical card')}</button>
+        </form>
+      </div>`);
+      const delSel = $('#card-delivery-select');
+      if (delSel) delSel.onchange = () => { $('#card-address-wrap').hidden = delSel.value !== 'SHIPPING'; };
+      $('#card-link-form').onsubmit = ev => {
+        ev.preventDefault();
+        const serial = String(new FormData(ev.target).get('serial') || '');
+        send('member-card', { action: 'link', serial }, () => {
+          dialog.close();
+          guestNotice = t('Đã liên kết thẻ cứng thành công: ','Physical card linked: ') + serial.toUpperCase();
+          account('tai-khoan');
+        });
+      };
+      $('#card-order-form').onsubmit = ev => {
+        ev.preventDefault();
+        const fd = Object.fromEntries(new FormData(ev.target));
+        send('member-card', { action: 'order', ...fd }, () => {
+          dialog.close();
+          guestNotice = t('Đã gửi yêu cầu cấp thẻ cứng. Lễ tân sẽ liên hệ xác nhận trong 24 giờ.','Physical card request submitted. Reception will confirm within 24 hours.');
+          account('tai-khoan');
+        });
+      };
+      return;
+    }
+    if(d.shiftDelete) {
+      askConfirm({
+        title: 'Xóa ca trực',
+        message: 'Gỡ ca trực này khỏi lịch làm việc?',
+        confirmText: 'Xóa ca',
+        danger: true
+      }).then(ok => {
+        if (ok) send('shifts/delete', { id: d.shiftDelete }, () => saved('Đã xóa ca trực.'));
+      });
+      return;
+    }
     if(d.voucherToggle) { send('vouchers/toggle',{id:d.voucherToggle,active:d.active==='true'},()=>saved('Đã cập nhật mã khuyến mãi.')); return; }
     if(d.amenityToggle) { send('amenities/toggle',{id:d.amenityToggle,active:d.active==='true'},()=>saved('Đã cập nhật tiện ích.')); return; }
     if(d.uploadRoomImage) {
@@ -1814,6 +2036,9 @@
       });
     } else if(form.id==='operations-settings') send('settings',data,()=>saved('Đã lưu cấu hình.'));
     else if(form.id==='new-staff') send('staff',data,()=>saved('Đã tạo tài khoản nhân viên.'));
+    else if(form.id==='new-shift-form') {
+      send('shifts',{staffUserId:data.staffUserId,workDate:data.workDate,shiftType:data.shiftType,position:data.position||'',notes:data.notes||''},()=>saved('Đã lưu phân ca trực.'));
+    }
     else if(form.id==='new-voucher') {
       send('vouchers',{code:data.code,type:data.type,value:Number(data.value),minNights:Number(data.minNights||1),
         maxUses:data.maxUses?Number(data.maxUses):null,expiresAt:data.expiresAt||null},()=>saved('Đã tạo mã '+String(data.code).toUpperCase()+'.'));

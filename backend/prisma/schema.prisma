@@ -95,8 +95,10 @@ model User {
   googleId       String?        @unique
   facebookId     String?        @unique
   zaloId         String?        @unique
-  points         Int            @default(0)
-  isVerified     Boolean        @default(false)
+  points           Int            @default(0)
+  memberCardNumber String?        @unique
+  physicalCardUid  String?
+  isVerified       Boolean        @default(false)
   isActive       Boolean        @default(true)
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -130,6 +132,7 @@ model Hotel {
   rooms           Room[]
   bookings        Booking[]
   staff           Staff[]
+  shifts          ShiftAssignment[]
   channelSyncs    ChannelSync[]
   vouchers        Voucher[]
   reviews         Review[]
@@ -284,6 +287,25 @@ model Staff {
   updatedAt           DateTime             @updatedAt
 
   housekeepingReports HousekeepingReport[]
+  shifts              ShiftAssignment[]
+}
+
+model ShiftAssignment {
+  id        String   @id @default(uuid())
+  hotelId   String
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  staffId   String
+  staff     Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  workDate  String
+  shiftType String
+  position  String?
+  notes     String?
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([staffId, workDate, shiftType])
+  @@index([hotelId, workDate])
 }
 
 model HousekeepingReport {

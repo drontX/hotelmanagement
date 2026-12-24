@@ -1,13 +1,13 @@
 /* Stellarys front office */
-.operations { --line:#e0e5e1; --muted:#5c6c67; background:#f4f6f5; color:#18332d; }
+.operations { --line:#e0ddd3; --muted:#56625d; background:#f5f3ed; color:#162622; }
 .operations-main,.operations-content,.operations-content > *, .op-modal label { min-width:0; }
-.operations-sidebar { gap:18px; padding:26px 16px 18px; background:#102f29; }
-.operations-sidebar .logo { font-size:24px; letter-spacing:-.04em; }
-#staff-role { font-size:11px; font-weight:550; letter-spacing:.125em; text-transform:uppercase; color:#ebce9c; padding:0 10px 18px; border-bottom:1px solid #ffffff24; }
+.operations-sidebar { gap:18px; padding:26px 16px 18px; background:linear-gradient(180deg,#0c2620 0%,#081915 100%); }
+.operations-sidebar .logo { font-size:24px; letter-spacing:-.04em; color:#f4d896; }
+#staff-role { font-size:11px; font-weight:550; letter-spacing:.125em; text-transform:uppercase; color:#e6c47f; padding:0 10px 18px; border-bottom:1px solid #d9b06133; }
 .operations-sidebar nav { gap:3px; }
 .operations-sidebar nav a { justify-content:flex-start; padding:10px 12px; gap:13px; line-height:1.4; min-height:42px; font-size:14.5px; font-weight:500; }
 .operations-sidebar nav .glyph { width:18px; height:18px; opacity:.85; }
-.operations-sidebar nav a[aria-current] { background:#f0e8d2; color:#133f34; box-shadow:none; }
+.operations-sidebar nav a[aria-current] { background:linear-gradient(135deg,#f5e8c6,#e9d39d); color:#0f2e28; box-shadow:none; font-weight:600; }
 .nav-count { margin-left:auto; background:#f2c574; color:#29372e; }
 .operations-exit { width:100%; display:grid; grid-template-columns:auto auto; align-items:center; padding:16px 4px 0; gap:14px 4px; }
 .operations-exit a { display:none; }
@@ -42,8 +42,8 @@
 .operations .metric-grid > div,.segment { padding:18px 20px; min-height:108px; align-content:center; gap:10px; }
 .operations .metric-grid span,.segment span { font-size:13px; font-weight:470; color:var(--muted); }
 .operations .metric-grid strong,.segment strong { font-weight:600; font-size:clamp(20px,1.9vw,30px); letter-spacing:-.02em; font-variant-numeric:tabular-nums lining-nums; }
-.operations[data-role=owner] .metric-grid > div:first-child { background:#16493c; border-color:#16493c; color:white; }
-.operations[data-role=owner] .metric-grid > div:first-child span { color:#d8e6d9; }
+.operations[data-role=owner] .metric-grid > div:first-child { background:linear-gradient(135deg,#0f2e28,#17463c); border-color:#0f2e28; color:#f8efd8; }
+.operations[data-role=owner] .metric-grid > div:first-child span { color:#e2cda0; }
 .operations .chart { height:210px; }
 .operations .tools:has(.lookup) { display:grid; grid-template-columns:minmax(0,1fr) auto auto; }
 .operations .tools .lookup { min-width:0; }

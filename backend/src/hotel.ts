@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from '../generated/prisma';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 
@@ -939,4 +939,113 @@ export async function recordBankWebhookPayment(
     applied,
     remaining: Math.max(0, due - applied)
   };
+}
+
+export type ShiftCode = 'MORNING' | 'AFTERNOON' | 'NIGHT' | 'OFFICE';
+
+export interface ShiftDefinition {
+  code: ShiftCode;
+  label: string;
+  time: string;
+  departments: readonly string[];
+  deptLabel: string;
+}
+
+export const SHIFT_DEFINITIONS: Record<ShiftCode, ShiftDefinition> = {
+  MORNING: {
+    code: 'MORNING',
+    label: 'Ca sáng',
+    time: '06:00–14:00',
+    departments: ['receptionist', 'housekeeping', 'manager'],
+    deptLabel: 'Lễ tân, Buồng phòng'
+  },
+  AFTERNOON: {
+    code: 'AFTERNOON',
+    label: 'Ca chiều',
+    time: '14:00–22:00',
+    departments: ['receptionist', 'housekeeping', 'manager'],
+    deptLabel: 'Lễ tân, Buồng phòng'
+  },
+  NIGHT: {
+    code: 'NIGHT',
+    label: 'Ca đêm',
+    time: '22:00–06:00',
+    departments: ['receptionist', 'manager'],
+    deptLabel: 'Lễ tân'
+  },
+  OFFICE: {
+    code: 'OFFICE',
+    label: 'Hành chính',
+    time: '08:00–17:00',
+    departments: ['manager'],
+    deptLabel: 'Quản lý'
+  }
+};
+
+export const DEFAULT_SHIFT_POSITION: Record<string, string> = {
+  manager: 'Điều hành ca',
+  receptionist: 'Quầy lễ tân',
+  housekeeping: 'Tầng phòng'
+};
+
+export function generateMemberCardNumber(): string {
+  let digits = '5892';
+  for (let i = 0; i < 12; i++) {
+    digits += String(randomInt(0, 10));
+  }
+  return digits;
+}
+
+export const assignShift = z.object({
+  staffUserId: z.string().min(1).max(80),
+  workDate: z.string().date(),
+  shiftType: z.enum(['MORNING', 'AFTERNOON', 'NIGHT', 'OFFICE']),
+  position: z.string().trim().max(80).optional(),
+  notes: z.string().trim().max(200).optional()
+});
+
+export async function saveShift(
+  tx: Tx,
+  actorId: string,
+  input: z.infer<typeof assignShift>
+) {
+  const staff = await tx.staff.findFirst({
+    where: { userId: input.staffUserId, hotelId, isActive: true },
+    include: { user: { select: { name: true, role: true, isActive: true } } }
+  });
+  if (!staff || !staff.user.isActive) {
+    throw new Problem('Nhân viên không tồn tại hoặc đã khóa. Chủ khách sạn không bắt buộc phân ca trực.', 404);
+  }
+  const def = SHIFT_DEFINITIONS[input.shiftType];
+  if (!def.departments.includes(staff.staffRole)) {
+    throw new Problem(`${def.label} (${def.time}) chỉ áp dụng cho bộ phận: ${def.deptLabel}.`, 400);
+  }
+  const position = input.position || DEFAULT_SHIFT_POSITION[staff.staffRole] || 'Trực ca';
+  const saved = await tx.shiftAssignment.upsert({
+    where: {
+      staffId_workDate_shiftType: {
+        staffId: staff.id,
+        workDate: input.workDate,
+        shiftType: input.shiftType
+      }
+    },
+    update: { position, notes: input.notes || null, createdBy: actorId },
+    create: {
+      hotelId,
+      staffId: staff.id,
+      workDate: input.workDate,
+      shiftType: input.shiftType,
+      position,
+      notes: input.notes || null,
+      createdBy: actorId
+    }
+  });
+  await logActivity(
+    tx,
+    actorId,
+    'SHIFT_ASSIGNED',
+    `${staff.user.name} · ${input.workDate}`,
+    `${def.label} (${def.time}) · ${position}`
+  );
+  return saved;
 }

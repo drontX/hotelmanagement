@@ -10,7 +10,7 @@ import multer from 'multer';
 import { rateLimit } from 'express-rate-limit';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem,DEFAULT_BANK,buildVietQrPayload,logActivity,bankWebhookPayload,recordBankWebhookPayment} from './hotel';
+import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem,DEFAULT_BANK,buildVietQrPayload,logActivity,bankWebhookPayload,recordBankWebhookPayment,SHIFT_DEFINITIONS,assignShift,saveShift,generateMemberCardNumber} from './hotel';
 
 function localInterfaces(port:number) {
   const list=Object.entries(os.networkInterfaces()).flatMap(([iface,addrs])=>
@@ -38,7 +38,7 @@ const managers=['owner','manager'];
 const cookieName='stellarys_sid';
 const cookieOptions={httpOnly:true,sameSite:'lax' as const,secure:process.env.COOKIE_SECURE==='1',path:'/'};
 const sessionId=(req:Request)=>digest(req.headers.cookie?.match(/(?:^|;\s*)stellarys_sid=([a-f0-9]{64})/)?.[1]||'');
-const fields={id:true,name:true,email:true,role:true,isActive:true,points:true} as const;
+const fields={id:true,name:true,email:true,role:true,isActive:true,points:true,memberCardNumber:true,physicalCardUid:true} as const;
 async function identity(req:Request) {
   const session=await db.webSession.findUnique({where:{digest:sessionId(req)},include:{user:{select:fields}}});
   if(!session || session.expiresAt<=new Date() || !session.user.isActive) return null;
@@ -68,11 +68,42 @@ async function signIn(req:Request,res:Response,userId:string,remember=false) {
 async function snapshot(user:Identity) {
   const role=user?.role||'';
   const operator=operators.includes(role), manager=managers.includes(role), cleaner=role==='housekeeping';
+  const isStaff=operator||cleaner;
+  if(user && role==='guest' && !user.memberCardNumber) {
+    let generated='';
+    for(let attempt=0;attempt<5;attempt++) {
+      const candidate=generateMemberCardNumber();
+      const exists=await db.user.count({where:{memberCardNumber:candidate}});
+      if(!exists) { generated=candidate; break; }
+    }
+    if(generated) {
+      await db.user.update({where:{id:user.id},data:{memberCardNumber:generated}});
+      user={...user,memberCardNumber:generated};
+    }
+  }
   return db.$transaction(async tx=>{
     const hotel=await tx.hotel.findUniqueOrThrow({where:{id:hotelId}});
     const inventory=await tx.room.findMany({where:{hotelId},orderBy:{roomNumber:'asc'}});
     const types=await tx.roomType.findMany({where:{hotelId}});
     const staff=manager?await tx.user.findMany({where:{role:{in:role==='owner'?[...staffRoles]:['housekeeping']}},select:fields}):[];
+    const shiftFrom=dateText(new Date(Date.parse(today()+'T00:00:00Z')-7*day));
+    const shiftTo=dateText(new Date(Date.parse(today()+'T00:00:00Z')+30*day));
+    const shiftRoster=isStaff?(await tx.staff.findMany({
+      where:{hotelId,isActive:true,staffRole:{in:[...staffRoles]}},
+      include:{user:{select:{id:true,name:true,email:true,isActive:true}}},
+      orderBy:{createdAt:'asc'}
+    })).filter(s=>s.user.isActive).map(s=>({
+      staffId:s.id,userId:s.user.id,name:s.user.name,email:s.user.email,role:s.staffRole,department:s.department||''
+    })):[];
+    const shifts=isStaff?(await tx.shiftAssignment.findMany({
+      where:{hotelId,workDate:{gte:shiftFrom,lte:shiftTo}},
+      include:{staff:{include:{user:{select:{id:true,name:true}}}}},
+      orderBy:[{workDate:'asc'},{shiftType:'asc'}]
+    })).map(sh=>({
+      id:sh.id,staffId:sh.staffId,userId:sh.staff.userId,staffName:sh.staff.user.name,
+      staffRole:sh.staff.staffRole,workDate:sh.workDate,shiftType:sh.shiftType,
+      position:sh.position||'',notes:sh.notes||''
+    })):[];
     const bookings=user&&!cleaner?await tx.booking.findMany({
       where:{hotelId,...(operator?{}:{userId:user.id})},orderBy:{createdAt:'asc'},
       include:{review:{select:{id:true}},invoice:{select:{invoiceNumber:true,subtotal:true,vatAmount:true}}}
@@ -113,6 +144,7 @@ async function snapshot(user:Identity) {
       activity:await tx.activityLog.findMany({where:{hotelId},orderBy:{createdAt:'desc'},take:40})
     }:null;
     return {user,staff,workHistory,manage,reviewStats,pointHistory,
+      ...(isStaff?{shiftDefinitions:Object.values(SHIFT_DEFINITIONS),shiftRoster,shifts}:{}),
       vouchers:publicVouchers.map(v=>({code:v.code,type:v.type,value:v.value,label:v.label,minNights:v.minNights})),
       amenities:amenities.map(a=>({icon:a.icon,titleVi:a.titleVi,titleEn:a.titleEn,descVi:a.descVi,descEn:a.descEn})),
       reviews:approved.slice(0,6).map(reviewView),
@@ -532,6 +564,62 @@ export function createApp(ownerKey:string) {
     const id='room-'+input.roomNumber.toLowerCase();
     await db.room.create({data:{id,hotelId,roomNumber:input.roomNumber,floor:input.floor,roomTypeId:input.typeId,status:'EMPTY'}});
   },managers));
+  app.post('/api/shifts',route(async (req,_res,user)=>{
+    const input=assignShift.parse(req.body);
+    return write(tx=>saveShift(tx,user!.id,input));
+  },managers));
+  app.post('/api/shifts/delete',route(async (req,_res,user)=>{
+    const {id}=z.object({id:z.string().min(1).max(80)}).parse(req.body);
+    await write(async tx=>{
+      const existing=await tx.shiftAssignment.findFirst({
+        where:{id,hotelId},
+        include:{staff:{include:{user:{select:{name:true}}}}}
+      });
+      if(!existing) throw new Problem('Không tìm thấy ca trực.',404);
+      await tx.shiftAssignment.delete({where:{id}});
+      await logActivity(tx,user!.id,'SHIFT_REMOVED',`${existing.staff.user.name} · ${existing.workDate}`,existing.shiftType);
+    });
+  },managers));
+  app.post('/api/member-card',route(async (req,_res,user)=>{
+    const action=String((req.body as Record<string,unknown>)?.action||'');
+    if(action==='link') {
+      const input=z.object({action:z.literal('link'),serial:z.string().trim().regex(/^[A-Za-z0-9\-]{6,32}$/)}).parse(req.body);
+      const uid=input.serial.toUpperCase();
+      await db.user.update({where:{id:user!.id},data:{physicalCardUid:uid}});
+      await logActivity(db,user!.id,'MEMBER_CARD_LINKED',user!.memberCardNumber||user!.id,uid);
+      return {ok:true,physicalCardUid:uid};
+    }
+    if(action==='order') {
+      const input=z.object({
+        action:z.literal('order'),
+        material:z.enum(['PVC_BLACK','METAL_BLACK_GOLD']),
+        delivery:z.enum(['RECEPTION','SHIPPING']),
+        phone:z.string().trim().min(8).max(20),
+        address:z.string().trim().max(240).optional()
+      }).parse(req.body);
+      if(input.delivery==='SHIPPING' && !input.address) {
+        throw new Problem('Vui lòng nhập địa chỉ giao thẻ cứng.');
+      }
+      const matLabel=input.material==='METAL_BLACK_GOLD'?'Kim loại đen khắc vàng (450.000đ)':'PVC đen nhám chữ vàng (150.000đ)';
+      const delLabel=input.delivery==='SHIPPING'?`Giao tận nơi: ${input.address}`:'Nhận trực tiếp tại quầy lễ tân';
+      const cardNo=user!.memberCardNumber||'Chưa cấp';
+      await db.contactMessage.create({
+        data:{
+          hotelId,
+          name:user!.name,
+          email:user!.email||'',
+          phone:input.phone,
+          message:`[Yêu cầu cấp thẻ cứng Stellarys] Số thẻ: ${cardNo} · Chất liệu: ${matLabel} · ${delLabel}`
+        }
+      });
+      if(!user!.physicalCardUid || user!.physicalCardUid.startsWith('ORDERED:')) {
+        await db.user.update({where:{id:user!.id},data:{physicalCardUid:`ORDERED:${input.material}`}});
+      }
+      await logActivity(db,user!.id,'MEMBER_CARD_ORDERED',cardNo,matLabel);
+      return {ok:true};
+    }
+    throw new Problem('Thao tác thẻ thành viên không hợp lệ.');
+  },['guest']));
   app.post('/api/rooms/delete',route(async req=>{
     const {id}=z.object({id:z.string().min(1).max(80)}).parse(req.body);
     const hasBookings=await db.booking.count({where:{roomId:id}});

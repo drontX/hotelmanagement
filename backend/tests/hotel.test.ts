@@ -177,4 +177,32 @@ test('Stellarys: separate users, concurrent inventory, staff and payments', asyn
   await post(agent(),'reset-password',{email:'second@example.com',code:otpRes.body.devCode,password:'new-secure-pass'});
   await post(second,'login',{email:'second@example.com',password:'new-secure-pass'});
   assert.equal((await state(second)).user.email,'second@example.com');
+
+  // 7. Staff Shifts ("Ca trực") rules & CRUD
+  const mgrState = await state(manager);
+  assert.equal(mgrState.shiftDefinitions.length,4);
+  const recUser = mgrState.shiftRoster.find((p:any)=>p.role==='receptionist');
+  const mgrUser = mgrState.shiftRoster.find((p:any)=>p.role==='manager');
+  assert.ok(recUser && mgrUser);
+  // Receptionist can work MORNING, AFTERNOON, NIGHT — NOT OFFICE
+  await post(manager,'shifts',{staffUserId:recUser.userId,workDate:today(),shiftType:'MORNING',position:'Quầy lễ tân'});
+  await post(manager,'shifts',{staffUserId:recUser.userId,workDate:today(),shiftType:'NIGHT',position:'Trực đêm'});
+  await post(manager,'shifts',{staffUserId:recUser.userId,workDate:today(),shiftType:'OFFICE',position:'Sai bộ phận'},400);
+  // Manager can work OFFICE
+  await post(owner,'shifts',{staffUserId:mgrUser.userId,workDate:today(),shiftType:'OFFICE',position:'Điều hành sảnh'});
+  // Owner is not required/assigned shifts
+  await post(owner,'shifts',{staffUserId:(await state(owner)).user.id,workDate:today(),shiftType:'OFFICE'},404);
+  // Receptionist can view shifts but cannot assign
+  assert.ok((await state(staff)).shifts.length >= 3);
+  await post(staff,'shifts',{staffUserId:recUser.userId,workDate:today(),shiftType:'AFTERNOON'},403);
+  const firstShiftId = (await state(owner)).shifts[0].id;
+  await post(owner,'shifts/delete',{id:firstShiftId});
+
+  // 8. Luxury Black & Gold Member Card auto-generation, link & order
+  const gCardState = await state(guest);
+  assert.match(gCardState.user.memberCardNumber,/^5892\d{12}$/);
+  await post(guest,'member-card',{action:'link',serial:'st-nfc-99881'});
+  assert.equal((await state(guest)).user.physicalCardUid,'ST-NFC-99881');
+  await post(guest,'member-card',{action:'order',material:'METAL_BLACK_GOLD',delivery:'RECEPTION',phone:'0909123456'});
+  assert.ok((await state(manager)).manage.messages.some((m:any)=>m.message.includes('METAL_BLACK_GOLD')||m.message.includes('Kim loại đen')));
 });

@@ -194,6 +194,117 @@ window.createHotelOps = function(ctx) {
     </div>`;
   }
 
+  function shifts() {
+    const defs = state.shiftDefinitions || [
+      { code: 'MORNING', label: 'Ca sáng', time: '06:00–14:00', departments: ['receptionist', 'housekeeping', 'manager'], deptLabel: 'Lễ tân, Buồng phòng' },
+      { code: 'AFTERNOON', label: 'Ca chiều', time: '14:00–22:00', departments: ['receptionist', 'housekeeping', 'manager'], deptLabel: 'Lễ tân, Buồng phòng' },
+      { code: 'NIGHT', label: 'Ca đêm', time: '22:00–06:00', departments: ['receptionist', 'manager'], deptLabel: 'Lễ tân' },
+      { code: 'OFFICE', label: 'Hành chính', time: '08:00–17:00', departments: ['manager'], deptLabel: 'Quản lý' }
+    ];
+    const defMap = Object.fromEntries(defs.map(d => [d.code, d]));
+    const roster = state.shiftRoster || [];
+    const allShifts = state.shifts || [];
+    const roleLabelMap = { manager: 'Quản lý', receptionist: 'Lễ tân', housekeeping: 'Buồng phòng', owner: 'Chủ khách sạn' };
+    const start = ui.shiftWeekStart || today;
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(Date.parse(start + 'T00:00:00Z') + i * 86400000);
+      const iso = d.toISOString().slice(0, 10);
+      return {
+        iso,
+        dow: d.toLocaleDateString('vi-VN', { weekday: 'short', timeZone: 'UTC' }),
+        day: iso.slice(8, 10) + '/' + iso.slice(5, 7),
+        isWeekend: d.getUTCDay() === 5 || d.getUTCDay() === 6
+      };
+    });
+    const prevWeek = new Date(Date.parse(start + 'T00:00:00Z') - 7 * 86400000).toISOString().slice(0, 10);
+    const nextWeek = new Date(Date.parse(start + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10);
+
+    const refRows = defs.map(d => `<tr>
+      <td><span class="shift-pill shift-${d.code} shift-pill-inline">${esc(d.label)}</span></td>
+      <td class="shift-time">${esc(d.time)}</td>
+      <td>${esc(d.deptLabel)}</td>
+    </tr>`).join('');
+    const refTable = panel('Khung giờ ca trực quy định', `<div class="table-scroll"><table class="booking-table shift-ref-table">
+      <thead><tr><th>Ca</th><th>Thời gian</th><th>Bộ phận</th></tr></thead>
+      <tbody>${refRows}</tbody>
+    </table></div>
+    <p class="op-help shift-note">Chủ khách sạn không bắt buộc có ca trực. Quản lý có thể trực ca Hành chính hoặc điều phối ca linh hoạt tùy vị trí phụ trách.</p>`);
+
+    const myShifts = state.adminRole !== 'owner'
+      ? allShifts.filter(s => s.userId === state.user?.id && s.workDate >= today).slice(0, 8)
+      : [];
+    const myShiftPanel = state.adminRole !== 'owner'
+      ? panel('Ca trực của tôi', myShifts.length
+        ? `<div class="my-shifts-grid">${myShifts.map(s => {
+            const def = defMap[s.shiftType] || { label: s.shiftType, time: '' };
+            return `<article class="my-shift-card shift-${s.shiftType}">
+              <div class="between"><strong>${esc(def.label)}</strong><span>${displayDate(s.workDate)}${s.workDate === today ? ' · Hôm nay' : ''}</span></div>
+              <div class="my-shift-time">${esc(def.time)}</div>
+              <small>Vị trí: <strong>${esc(s.position || roleLabelMap[s.staffRole] || '')}</strong>${s.notes ? ' · ' + esc(s.notes) : ''}</small>
+            </article>`;
+          }).join('')}</div>`
+        : hint('Bạn chưa được phân ca trực trong những ngày tới.'))
+      : '';
+
+    const matrixRows = roster.map(person => {
+      const cells = days.map(d => {
+        const items = allShifts.filter(s => s.staffId === person.staffId && s.workDate === d.iso);
+        const pills = items.map(s => {
+          const def = defMap[s.shiftType] || { label: s.shiftType, time: '' };
+          return `<div class="shift-pill shift-${s.shiftType}" title="${esc(def.label)} (${esc(def.time)})${s.notes ? ' · ' + esc(s.notes) : ''}">
+            <div class="shift-pill-main">
+              <b>${esc(def.label)}</b>
+              <small>${esc(def.time)}</small>
+              ${s.position ? `<span class="shift-pos">${esc(s.position)}</span>` : ''}
+            </div>
+            ${manager ? `<button type="button" class="shift-del" data-shift-delete="${esc(s.id)}" aria-label="Xóa ca trực">×</button>` : ''}
+          </div>`;
+        }).join('');
+        return `<td class="shift-cell${d.isWeekend ? ' cal-weekend' : ''}${d.iso === today ? ' shift-cell-today' : ''}">${pills || '<span class="shift-off">—</span>'}</td>`;
+      }).join('');
+      return `<tr><th scope="row" class="cal-room"><b>${esc(person.name)}</b><small>${esc(roleLabelMap[person.role] || person.role)}</small></th>${cells}</tr>`;
+    }).join('');
+
+    const matrixPanel = panel('Lịch ca trực 7 ngày', `<div class="between op-tools shift-tools">
+      <div class="inline">
+        ${btn('shiftweek:' + prevWeek, '← 7 ngày trước')}
+        ${btn('shiftweek:' + today, 'Hôm nay', start === today ? 'gold' : 'outline')}
+        ${btn('shiftweek:' + nextWeek, '7 ngày sau →')}
+      </div>
+      <div class="inline shift-legend">
+        ${defs.map(d => `<span class="shift-pill shift-${d.code} shift-pill-inline">${esc(d.label)}</span>`).join('')}
+      </div>
+    </div>
+    <div class="cal-scroll"><table class="cal-table shift-matrix">
+      <thead><tr><th class="cal-room">Nhân viên</th>${days.map(d => `<th class="${[d.iso === today ? 'cal-today' : '', d.isWeekend ? 'cal-weekend' : ''].filter(Boolean).join(' ')}"><span>${d.dow}</span><b>${d.day}</b></th>`).join('')}</tr></thead>
+      <tbody>${matrixRows || `<tr><td colspan="8">${hint('Chưa có nhân viên trong danh sách ca trực.')}</td></tr>`}</tbody>
+    </table></div>`);
+
+    const defaultPerson = roster[0];
+    const allowedDefs = defaultPerson
+      ? defs.filter(d => d.departments.includes(defaultPerson.role))
+      : defs;
+    const assignForm = manager ? panel('Phân ca trực', `<form id="new-shift-form" class="operations-form shift-assign-form">
+      <label>Nhân viên<select name="staffUserId" id="shift-staff-select" required>
+        ${roster.map(p => `<option value="${esc(p.userId)}" data-role="${esc(p.role)}">${esc(p.name)} (${esc(roleLabelMap[p.role] || p.role)})</option>`).join('')}
+      </select></label>
+      ${input('Ngày trực', 'workDate', 'date', `required value="${today}"`)}
+      <label>Ca trực<select name="shiftType" id="shift-type-select" required>
+        ${allowedDefs.map(d => `<option value="${d.code}">${esc(d.label)} (${esc(d.time)})</option>`).join('')}
+      </select></label>
+      <label>Vị trí trực<input name="position" id="shift-position-input" list="shift-positions" maxlength="80" placeholder="VD: Quầy lễ tân, Tầng 1–2, Điều hành sảnh"></label>
+      <datalist id="shift-positions">
+        <option value="Điều hành ca"><option value="Điều hành sảnh"><option value="Giám sát vận hành">
+        <option value="Quầy lễ tân"><option value="Tổng đài & đặt phòng"><option value="Đón tiếp VIP">
+        <option value="Tầng 1–2"><option value="Tầng 3"><option value="Khu vực hồ bơi & sảnh">
+      </datalist>
+      ${input('Ghi chú (không bắt buộc)', 'notes', 'text', 'maxlength="200" placeholder="Bàn giao, sự kiện…"')}
+      <button class="gold" type="submit">Lưu phân ca</button>
+    </form>`) : '';
+
+    return myShiftPanel + assignForm + matrixPanel + refTable;
+  }
+
   function tasks(){
     const jobs=assigned.filter(pending).sort((a,b)=>Number(due(b))-Number(due(a))||a.floor-b.floor);
     const urgent=jobs.filter(due);
@@ -338,6 +449,7 @@ window.createHotelOps = function(ctx) {
       case 'print': return window.print();
       case 'receipt': return ctx.printReceipt?.(id);
       case 'cal': ui.calStart=id; return rerender();
+      case 'shiftweek': ui.shiftWeekStart=id; return rerender();
       case 'bulk': {
         const filter=$('#bulk-floor').value, worker=$('#bulk-worker').value;
         const form=$('#cleaning-assignments');
@@ -352,5 +464,5 @@ window.createHotelOps = function(ctx) {
     return `<div class="op-tools"><div class="inline"><select id="bulk-floor" aria-label="Chọn tầng"><option value="">Toàn khách sạn</option>${[...new Set(rooms.map(r=>r.floor))].map(n=>`<option value="${n}">Tầng ${n}</option>`).join('')}</select>
     <select id="bulk-worker" aria-label="Người phụ trách"><option value="">Bỏ phân công</option>${Object.entries(housekeepers).map(([id,name])=>`<option value="${id}">${esc(name)}</option>`).join('')}</select>${btn('bulk','Chọn theo tầng')}</div><small id="bulk-help">Có thể điều chỉnh từng phòng trước khi lưu.</small></div>`;
   }
-  return {handle,shift,board,calendar,tasks,reports,bulk,payments,statusStrip,btn};
+  return {handle,shift,board,calendar,shifts,tasks,reports,bulk,payments,statusStrip,btn};
 };
