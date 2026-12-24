@@ -1,15 +1,16 @@
 import express, {Request,Response,NextFunction} from 'express';
-import { Prisma } from '@prisma/client';
-import { createHash,randomBytes } from 'node:crypto';
+import { Prisma } from '../generated/prisma';
+import { createHash,randomBytes,randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import bcrypt from 'bcryptjs';
 import path from 'node:path';
 import helmet from 'helmet';
+import multer from 'multer';
 import { rateLimit } from 'express-rate-limit';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem,DEFAULT_BANK,buildVietQrPayload,VOUCHERS} from './hotel';
+import {roomChange,relocate,charge,addCharge,service,maintenance,today,db,hotelId,dateText,day,write,transition,order,reserve,clock,Problem,DEFAULT_BANK,buildVietQrPayload,logActivity,bankWebhookPayload,recordBankWebhookPayment} from './hotel';
 
 function localInterfaces(port:number) {
   const list=Object.entries(os.networkInterfaces()).flatMap(([iface,addrs])=>
@@ -37,7 +38,7 @@ const managers=['owner','manager'];
 const cookieName='stellarys_sid';
 const cookieOptions={httpOnly:true,sameSite:'lax' as const,secure:process.env.COOKIE_SECURE==='1',path:'/'};
 const sessionId=(req:Request)=>digest(req.headers.cookie?.match(/(?:^|;\s*)stellarys_sid=([a-f0-9]{64})/)?.[1]||'');
-const fields={id:true,name:true,email:true,role:true,isActive:true} as const;
+const fields={id:true,name:true,email:true,role:true,isActive:true,points:true} as const;
 async function identity(req:Request) {
   const session=await db.webSession.findUnique({where:{digest:sessionId(req)},include:{user:{select:fields}}});
   if(!session || session.expiresAt<=new Date() || !session.user.isActive) return null;
@@ -73,7 +74,8 @@ async function snapshot(user:Identity) {
     const types=await tx.roomType.findMany({where:{hotelId}});
     const staff=manager?await tx.user.findMany({where:{role:{in:role==='owner'?[...staffRoles]:['housekeeping']}},select:fields}):[];
     const bookings=user&&!cleaner?await tx.booking.findMany({
-      where:{hotelId,...(operator?{}:{userId:user.id})},orderBy:{createdAt:'asc'}
+      where:{hotelId,...(operator?{}:{userId:user.id})},orderBy:{createdAt:'asc'},
+      include:{review:{select:{id:true}},invoice:{select:{invoiceNumber:true,subtotal:true,vatAmount:true}}}
     }):[];
     const blocks=await tx.booking.findMany({where:{hotelId,status:{in:['PENDING','CHECKED_IN','CONFIRMED']}},
       select:{roomId:true,checkIn:true,checkOut:true}});
@@ -90,7 +92,30 @@ async function snapshot(user:Identity) {
     }):[];
     const bankCfg = (hotel.settings && typeof hotel.settings === 'object' && !Array.isArray(hotel.settings))
       ? hotel.settings as Record<string,unknown> : {};
-    return {user,staff,workHistory,vouchers:Object.entries(VOUCHERS).map(([code,v])=>({code,...v})),
+    const now=new Date();
+    const allVouchers=await tx.voucher.findMany({where:{hotelId},orderBy:{createdAt:'asc'}});
+    const publicVouchers=allVouchers.filter(v=>v.isActive&&(!v.startsAt||v.startsAt<=now)&&(!v.expiresAt||v.expiresAt>=now)&&(v.maxUses===null||v.usedCount<v.maxUses));
+    const allAmenities=await tx.amenity.findMany({where:{hotelId},orderBy:[{sortOrder:'asc'},{createdAt:'asc'}]});
+    const amenities=allAmenities.filter(a=>a.isActive);
+    const pointHistory=user&&role==='guest'
+      ? await tx.pointHistory.findMany({where:{userId:user.id},orderBy:{createdAt:'desc'},take:20})
+      : [];
+    const approved=await tx.review.findMany({where:{hotelId,status:'APPROVED'},orderBy:{createdAt:'desc'}});
+    const reviewStats={count:approved.length,average:approved.length?Math.round(approved.reduce((s,r)=>s+r.rating,0)/approved.length*10)/10:0};
+    const reviewView=(r:typeof approved[number])=>({id:r.id,guestName:r.guestName,rating:r.rating,comment:r.comment,reply:r.reply,
+      roomTypeId:r.roomTypeId,status:r.status,createdAt:r.createdAt});
+    const manage=manager?{
+      vouchers:allVouchers.map(v=>({id:v.id,code:v.code,type:v.type,value:v.value,label:v.label,minNights:v.minNights,
+        maxUses:v.maxUses,usedCount:v.usedCount,expiresAt:v.expiresAt?dateText(v.expiresAt):null,isActive:v.isActive})),
+      amenities:allAmenities.map(a=>({id:a.id,icon:a.icon,titleVi:a.titleVi,titleEn:a.titleEn,descVi:a.descVi,descEn:a.descEn,sortOrder:a.sortOrder,isActive:a.isActive})),
+      reviews:(await tx.review.findMany({where:{hotelId},orderBy:{createdAt:'desc'},take:60})).map(reviewView),
+      messages:await tx.contactMessage.findMany({where:{hotelId},orderBy:{createdAt:'desc'},take:50}),
+      activity:await tx.activityLog.findMany({where:{hotelId},orderBy:{createdAt:'desc'},take:40})
+    }:null;
+    return {user,staff,workHistory,manage,reviewStats,pointHistory,
+      vouchers:publicVouchers.map(v=>({code:v.code,type:v.type,value:v.value,label:v.label,minNights:v.minNights})),
+      amenities:amenities.map(a=>({icon:a.icon,titleVi:a.titleVi,titleEn:a.titleEn,descVi:a.descVi,descEn:a.descEn})),
+      reviews:approved.slice(0,6).map(reviewView),
       receipts:receipts.map(p=>({amount:p.amount,paidAt:p.paidAt,code:p.booking.bookingCode,
       kind:p.paymentType,method:(p.metadata as Prisma.JsonObject|null)?.method})),
       settings:{
@@ -104,17 +129,20 @@ async function snapshot(user:Identity) {
         bankOwner:String(bankCfg.bankOwner||DEFAULT_BANK.bankOwner)
       },
       rooms:inventory.map(r=>({id:r.id,roomNumber:r.roomNumber,floor:r.floor,typeId:r.roomTypeId,status:r.status})),
-      types:types.map(t=>({id:t.id,name:t.name,price:t.baseRateDaily,capacity:t.maxGuests,area:t.area,
-        bedLabel:t.bedType,description:t.description||'',images:Array.isArray(t.images)?t.images.filter((x):x is string=>typeof x==='string'):[]})),
+      types:types.map(t=>({id:t.id,name:t.name,price:t.baseRateDaily,weekendRate:t.weekendRate,holidayRate:t.holidayRate,
+        capacity:t.maxGuests,area:t.area,bedLabel:t.bedType,description:t.description||'',
+        images:Array.isArray(t.images)?t.images.filter((x):x is string=>typeof x==='string'):[]})),
       roomStatus:Object.fromEntries(inventory.map(r=>[r.id,operator||assigned.includes(r)?r.status:r.status==='MAINTENANCE'?'MAINTENANCE':'EMPTY'])),
       assignments:Object.fromEntries(assigned.map(r=>[r.id,r.assignedTo])),
       cleaningNotes:Object.fromEntries(assigned.map(r=>[r.id,r.notes])),
       blocks:blocks.filter(b=>!cleaner||assigned.some(r=>r.id===b.roomId)).map(b=>({roomId:b.roomId,checkIn:dateText(b.checkIn),checkOut:dateText(b.checkOut)})),
       bookings:bookings.map(b=>({code:b.bookingCode,group:b.groupId,roomId:b.roomId,
         checkIn:dateText(b.checkIn),checkOut:dateText(b.checkOut),guests:b.guests,status:b.status,
-        guestName:b.guestName,discount:b.discountAmount||0,total:b.totalAmount,depositAmount:b.depositAmount,paid:b.paidAmount,
+        guestName:b.guestName,discount:b.discountAmount||0,redeemedPoints:b.redeemedPoints||0,total:b.totalAmount,depositAmount:b.depositAmount,paid:b.paidAmount,
         charges:Array.isArray(b.extraCharges)?b.extraCharges.map(x=>({label:(x as Prisma.JsonObject).label,amount:(x as Prisma.JsonObject).amount})):[],
         payment:b.method,preferences:b.preferences,note:b.notes,arrival:b.arrival,isGuest:b.userId===user?.id,
+        voucherCode:b.voucherCode,reviewed:!!b.review,
+        invoiceNumber:b.invoice?.invoiceNumber||null,vatAmount:b.invoice?.vatAmount||0,subtotal:b.invoice?.subtotal||0,
         ...(operator?{phone:b.guestPhone,email:b.guestEmail,source:b.source,created:b.createdAt,entered:b.actualCheckIn,departed:b.actualCheckOut}:{}),
         closed:b.actualCheckOut?dateText(new Date(+b.actualCheckOut+7*3600000)):null}))};
   });
@@ -124,9 +152,39 @@ export function createApp(ownerKey:string) {
   const app=express();
   app.disable('x-powered-by');
   app.use(helmet({strictTransportSecurity:false,contentSecurityPolicy:{directives:{'upgrade-insecure-requests':null}}}));
+  const root=path.resolve(__dirname,'../..');
+  const uploadDir=path.join(root,'ui','images','uploads');
+  const imageUpload=multer({
+    storage:multer.memoryStorage(),
+    limits:{fileSize:5*1024*1024},
+    fileFilter:(_req,file,cb)=>{
+      if(['image/jpeg','image/png','image/webp'].includes(file.mimetype)) cb(null,true);
+      else cb(new Problem('Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP tối đa 5MB.',400));
+    }
+  });
+  app.post('/api/webhooks/bank-transfer',express.json({limit:'32kb'}),(req,res,next)=>{
+    (async()=>{
+      const secret=process.env.BANK_WEBHOOK_SECRET;
+      if(secret) {
+        const token=req.get('X-Webhook-Secret')||req.get('Authorization')?.replace(/^Bearer\s+/i,'')||'';
+        if(token!==secret) { res.status(401).json({error:'Webhook secret không hợp lệ.'}); return; }
+      } else if(req.get('X-Stellarys')!=='1') {
+        res.status(403).json({error:'Thiếu xác thực webhook.'}); return;
+      }
+      const raw=req.body as Record<string,unknown>;
+      const input=bankWebhookPayload.parse({
+        content:String(raw.content||raw.description||''),
+        amount:Number(raw.amount||raw.transferAmount||0),
+        transactionId:raw.transactionId||raw.referenceCode?String(raw.transactionId||raw.referenceCode):undefined
+      });
+      const result=await write(tx=>recordBankWebhookPayment(tx,input));
+      res.json({ok:true,...result});
+    })().catch(next);
+  });
   app.use('/api',(req,res,next)=>{
     res.set('Cache-Control','no-store');
-    if(req.method!=='GET' && (!req.is('application/json') || req.get('X-Stellarys')!=='1' ||
+    const isUpload=req.path==='/upload/room-image' && req.is('multipart/form-data');
+    if(req.method!=='GET' && ((!req.is('application/json') && !isUpload) || req.get('X-Stellarys')!=='1' ||
       (req.get('origin') && req.get('origin')!==req.protocol+'://'+req.get('host')))) {
       res.status(403).json({error:'Yêu cầu không hợp lệ.'}); return;
     }
@@ -236,9 +294,9 @@ export function createApp(ownerKey:string) {
     const expected=z.object({roomId:z.string(),total:z.number(),paid:z.number()}).optional().parse(req.body?.expected);
     await write(tx=>transition(tx,String(req.params.code),action,user!.id,operators.includes(user!.role),expected));
   },['guest',...operators]));
-  app.post('/api/relocate',route(async req=>{
+  app.post('/api/relocate',route(async (req,_res,user)=>{
     const input=roomChange.parse(req.body);
-    await write(tx=>relocate(tx,input));
+    await write(tx=>relocate(tx,input,user!.id));
   },operators));
   app.post('/api/charges',route(async (req,_res,user)=>{
     const input=charge.parse(req.body);
@@ -271,7 +329,59 @@ export function createApp(ownerKey:string) {
         damageNotes:note,completedAt:status==='EMPTY'?new Date():null}});
     });
   },[...managers,'housekeeping']));
-  app.post('/api/settings',route(async req=>{
+  const contactLimit=rateLimit({windowMs:15*60000,limit:5,message:{error:'Bạn đã gửi quá nhiều tin nhắn. Thử lại sau 15 phút.'}});
+  app.post('/api/reviews',limit,route(async (req,_res,user)=>{
+    const input=z.object({code:z.string().trim().min(4).max(32),rating:z.number().int().min(1).max(5),
+      comment:z.string().trim().min(10).max(600)}).parse(req.body);
+    await write(async tx=>{
+      const b=await tx.booking.findUnique({where:{bookingCode:input.code},include:{room:true,review:true}});
+      if(!b||b.hotelId!==hotelId||b.userId!==user!.id) throw new Problem('Không tìm thấy đơn.',404);
+      if(b.status!=='CHECKED_OUT') throw new Problem('Chỉ đánh giá được sau khi trả phòng.',409);
+      if(b.review) throw new Problem('Đơn này đã được đánh giá.',409);
+      await tx.review.create({data:{hotelId,bookingId:b.id,userId:user!.id,roomTypeId:b.room.roomTypeId,
+        guestName:b.guestName||user!.name,rating:input.rating,comment:input.comment}});
+      await logActivity(tx,user!.id,'REVIEW_SUBMITTED',input.code,`${input.rating}/5`);
+    });
+  },['guest']));
+  app.post('/api/reviews/moderate',route(async (req,_res,user)=>{
+    const input=z.object({id:z.string().min(1).max(80),status:z.enum(['APPROVED','HIDDEN','PENDING']),
+      reply:z.string().trim().max(400).optional()}).parse(req.body);
+    const r=await db.review.update({where:{id:input.id},data:{status:input.status,
+      ...(input.reply!==undefined?{reply:input.reply||null}:{})}});
+    await logActivity(db,user!.id,'REVIEW_'+input.status,r.guestName,input.reply||'');
+  },managers));
+  app.post('/api/vouchers',route(async (req,_res,user)=>{
+    const input=z.object({
+      code:z.string().trim().toUpperCase().regex(/^[A-Z0-9]{3,20}$/),
+      type:z.enum(['percent','flat']),
+      value:z.number().positive().max(100000000),
+      label:z.string().trim().max(80).optional(),
+      minNights:z.number().int().min(1).max(30).default(1),
+      maxUses:z.number().int().min(1).max(100000).nullable().optional(),
+      expiresAt:z.string().date().nullable().optional()
+    }).parse(req.body);
+    if(input.type==='percent'&&input.value>50) throw new Problem('Giảm theo phần trăm tối đa 50%.');
+    const label=input.label||`${input.code} (${input.type==='percent'?'-'+input.value+'%':'-'+input.value.toLocaleString('vi-VN')+'đ/phòng'})`;
+    await db.voucher.create({data:{hotelId,code:input.code,type:input.type,value:input.value,label,
+      minNights:input.minNights,maxUses:input.maxUses??null,
+      expiresAt:input.expiresAt?new Date(input.expiresAt+'T23:59:59+07:00'):null}});
+    await logActivity(db,user!.id,'VOUCHER_CREATED',input.code,label);
+  },managers));
+  app.post('/api/vouchers/toggle',route(async (req,_res,user)=>{
+    const {id,active}=z.object({id:z.string().min(1).max(80),active:z.boolean()}).parse(req.body);
+    const v=await db.voucher.update({where:{id},data:{isActive:active}});
+    await logActivity(db,user!.id,active?'VOUCHER_ENABLED':'VOUCHER_DISABLED',v.code);
+  },managers));
+  app.post('/api/contact',contactLimit,route(async req=>{
+    const input=z.object({name:z.string().trim().min(2).max(80),email:z.string().trim().email().max(254),
+      phone:z.string().trim().max(20).optional(),message:z.string().trim().min(10).max(1000)}).parse(req.body);
+    await db.contactMessage.create({data:{hotelId,name:input.name,email:input.email,phone:input.phone||null,message:input.message}});
+  }));
+  app.post('/api/contact/status',route(async req=>{
+    const {id,status}=z.object({id:z.string().min(1).max(80),status:z.enum(['NEW','READ','REPLIED'])}).parse(req.body);
+    await db.contactMessage.update({where:{id},data:{status}});
+  },managers));
+  app.post('/api/settings',route(async (req,_res,user)=>{
     const input=z.object({
       name,checkIn:clock,checkOut:clock,
       address:z.string().trim().max(180).optional(),
@@ -298,28 +408,117 @@ export function createApp(ownerKey:string) {
         ...(input.bankOwner!==undefined?{bankOwner:input.bankOwner}:{})
       }
     }});
+    await logActivity(db,user!.id,'SETTINGS_UPDATED',input.name);
   },['owner']));
-  app.post('/api/rates',route(async req=>{
-    const input=z.object({type:z.string().min(1).max(40),price:z.number().int().min(1000).max(100000000)}).parse(req.body);
-    await db.roomType.update({where:{id:input.type},data:{baseRateDaily:input.price}});
+  app.post('/api/forgot-password',limit,route(async req=>{
+    const input=z.object({email}).parse(req.body);
+    const user=await db.user.findUnique({where:{email:input.email},select:{id:true,name:true,isActive:true}});
+    if(!user||!user.isActive) return {ok:true,sent:true};
+    const code=String(randomInt(100000,1000000));
+    const expiresAt=new Date(Date.now()+10*60_000);
+    await db.otpCode.deleteMany({where:{phone:input.email}});
+    await db.otpCode.create({data:{phone:input.email,code,expiresAt}});
+    const localPreview=!process.env.SMTP_HOST;
+    if(localPreview) {
+      const previewFile=path.resolve(__dirname,'../.mail-preview.html');
+      fs.writeFileSync(previewFile,
+        `<!doctype html><meta charset="utf-8"><title>Stellarys OTP</title><h2>Mã khôi phục mật khẩu Stellarys</h2><p>Email: <b>${input.email}</b></p><p>Mã OTP (hiệu lực 10 phút): <strong style="font-size:24px">${code}</strong></p>`,
+        {mode:0o600});
+    }
+    return {ok:true,sent:true,...(localPreview&&process.env.NODE_ENV!=='production'?{devCode:code}:{})};
+  }));
+  app.post('/api/reset-password',limit,route(async req=>{
+    const input=z.object({email,code:z.string().trim().regex(/^\d{6}$/),password}).parse(req.body);
+    const otp=await db.otpCode.findFirst({where:{phone:input.email,verified:false},orderBy:{createdAt:'desc'}});
+    if(!otp||otp.expiresAt<=new Date()||otp.attempts>=5) throw new Problem('Mã xác nhận không hợp lệ hoặc đã hết hạn.');
+    if(otp.code!==input.code) {
+      await db.otpCode.update({where:{id:otp.id},data:{attempts:{increment:1}}});
+      throw new Problem('Mã xác nhận không đúng.');
+    }
+    const user=await db.user.findUnique({where:{email:input.email}});
+    if(!user||!user.isActive) throw new Problem('Tài khoản không khả dụng.',404);
+    const hash=await bcrypt.hash(input.password,12);
+    await db.$transaction([
+      db.otpCode.update({where:{id:otp.id},data:{verified:true}}),
+      db.user.update({where:{id:user.id},data:{password:hash}}),
+      db.webSession.deleteMany({where:{userId:user.id}})
+    ]);
+    await logActivity(db,user.id,'PASSWORD_RESET',input.email);
+  }));
+  app.post('/api/upload/room-image',(req,res,next)=>{
+    (async()=>{
+      const user=await identity(req);
+      if(!user) throw new Problem('Hãy đăng nhập để tiếp tục.',401);
+      if(!managers.includes(user.role)) throw new Problem('Tài khoản không có quyền tải ảnh.',403);
+      await new Promise<void>((resolve,reject)=>imageUpload.single('file')(req,res,err=>err?reject(err):resolve()));
+      if(!req.file) throw new Problem('Vui lòng chọn tệp ảnh hợp lệ.',400);
+      const extMap:Record<string,string>={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'};
+      const ext=extMap[req.file.mimetype]||'.png';
+      fs.mkdirSync(uploadDir,{recursive:true});
+      const filename=`room-${Date.now()}-${randomBytes(4).toString('hex')}${ext}`;
+      fs.writeFileSync(path.join(uploadDir,filename),req.file.buffer);
+      await logActivity(db,user.id,'IMAGE_UPLOADED',filename);
+      res.json({path:`ui/images/uploads/${filename}`});
+    })().catch(next);
+  });
+  app.post('/api/amenities',route(async (req,_res,user)=>{
+    const input=z.object({
+      id:z.string().min(1).max(80).optional(),
+      icon:z.enum(['pool','spa','dining','shuttle','pin','phone','mail']).default('pool'),
+      titleVi:z.string().trim().min(2).max(80),
+      titleEn:z.string().trim().min(2).max(80),
+      descVi:z.string().trim().min(5).max(240),
+      descEn:z.string().trim().min(5).max(240),
+      sortOrder:z.number().int().min(0).max(99).default(10)
+    }).parse(req.body);
+    if(input.id) {
+      await db.amenity.update({where:{id:input.id},data:{icon:input.icon,titleVi:input.titleVi,titleEn:input.titleEn,
+        descVi:input.descVi,descEn:input.descEn,sortOrder:input.sortOrder}});
+      await logActivity(db,user!.id,'AMENITY_UPDATED',input.titleVi);
+    } else {
+      await db.amenity.create({data:{hotelId,icon:input.icon,titleVi:input.titleVi,titleEn:input.titleEn,
+        descVi:input.descVi,descEn:input.descEn,sortOrder:input.sortOrder}});
+      await logActivity(db,user!.id,'AMENITY_CREATED',input.titleVi);
+    }
   },managers));
-  app.post('/api/room-types',route(async req=>{
+  app.post('/api/amenities/toggle',route(async (req,_res,user)=>{
+    const {id,active}=z.object({id:z.string().min(1).max(80),active:z.boolean()}).parse(req.body);
+    const a=await db.amenity.update({where:{id},data:{isActive:active}});
+    await logActivity(db,user!.id,active?'AMENITY_ENABLED':'AMENITY_DISABLED',a.titleVi);
+  },managers));
+  app.post('/api/rates',route(async (req,_res,user)=>{
+    const input=z.object({type:z.string().min(1).max(40),price:z.number().int().min(1000).max(100000000)}).parse(req.body);
+    const cur=await db.roomType.findUniqueOrThrow({where:{id:input.type}});
+    await db.roomType.update({where:{id:input.type},data:{
+      baseRateDaily:input.price,
+      ...(cur.weekendRate===cur.baseRateDaily?{weekendRate:input.price}:{}),
+      ...(cur.holidayRate===cur.baseRateDaily?{holidayRate:input.price}:{})
+    }});
+    await logActivity(db,user!.id,'RATE_UPDATED',input.type,input.price.toLocaleString('vi-VN')+'đ');
+  },managers));
+  app.post('/api/room-types',route(async (req,_res,user)=>{
     const input=z.object({
       id:z.string().min(1).max(40),
       name:z.string().trim().min(2).max(80),
       price:z.number().int().min(1000).max(100000000),
+      weekendRate:z.number().int().min(1000).max(100000000).optional(),
+      holidayRate:z.number().int().min(1000).max(100000000).optional(),
       capacity:z.number().int().min(1).max(12),
       area:z.number().int().min(10).max(500),
       bedLabel:z.string().trim().min(1).max(60),
       description:z.string().trim().max(400),
       images:z.array(z.string().trim().min(1).max(200)).max(8).optional()
     }).parse(req.body);
-    const safeImages=(input.images||[]).filter(img=>/^ui\/images\/[A-Za-z0-9._-]+$/.test(img));
+    const safeImages=(input.images||[]).filter(img=>/^ui\/images\/(?:uploads\/)?[A-Za-z0-9._-]+$/.test(img));
     await db.roomType.update({where:{id:input.id},data:{
-      name:input.name,baseRateDaily:input.price,maxGuests:input.capacity,area:input.area,
+      name:input.name,baseRateDaily:input.price,
+      ...(input.weekendRate!==undefined?{weekendRate:input.weekendRate}:{}),
+      ...(input.holidayRate!==undefined?{holidayRate:input.holidayRate}:{}),
+      maxGuests:input.capacity,area:input.area,
       bedType:input.bedLabel,description:input.description,
       ...(safeImages.length?{images:safeImages}:{})
     }});
+    await logActivity(db,user!.id,'ROOM_TYPE_UPDATED',input.name);
   },managers));
   app.post('/api/rooms',route(async req=>{
     const input=z.object({
@@ -347,7 +546,6 @@ export function createApp(ownerKey:string) {
     })().catch(next);
   });
   app.use('/api',(_req,res)=>{res.status(404).json({error:'Không tìm thấy API.'});});
-  const root=path.resolve(__dirname,'../..');
   app.use('/ui',express.static(path.join(root,'ui'),{index:false}));
   app.get('/',(_req,res)=>res.sendFile(path.join(root,'index.html')));
   app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{

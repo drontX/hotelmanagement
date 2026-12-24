@@ -32,19 +32,35 @@ window.createHotelOps = function(ctx) {
   }
   function reports(){
     const month=ui.month;
+    const [yr,mo]=month.split('-').map(Number);
+    const daysInMonth=new Date(Date.UTC(yr,mo,0)).getUTCDate();
     const closed=bookings.filter(b=>b.status==='CHECKED_OUT'&&b.closed?.startsWith(month));
     const total=closed.reduce((s,b)=>s+b.total,0);
     const extras=closed.flatMap(b=>b.charges||[]).reduce((s,c)=>s+c.amount,0);
+    const roomRev=total-extras;
     const receipts=(state.receipts||[]).filter(p=>onDay(p.paidAt).startsWith(month)).reduce((s,p)=>s+p.amount,0);
+    const monthStart=month+'-01';
+    const monthEnd=new Date(Date.UTC(yr,mo,1)).toISOString().slice(0,10);
+    const soldNights=bookings.filter(b=>b.status!=='CANCELED'&&b.checkIn<monthEnd&&b.checkOut>monthStart).reduce((sum,b)=>{
+      const s=Math.max(Date.parse(b.checkIn+'T00:00:00Z'),Date.parse(monthStart+'T00:00:00Z'));
+      const e=Math.min(Date.parse(b.checkOut+'T00:00:00Z'),Date.parse(monthEnd+'T00:00:00Z'));
+      return sum+Math.max(0,Math.round((e-s)/86400000));
+    },0);
+    const closedNights=closed.reduce((sum,b)=>sum+Math.max(1,Math.round((Date.parse(b.checkOut)-Date.parse(b.checkIn))/86400000)),0);
+    const availableRoomNights=Math.max(1,rooms.length*daysInMonth);
+    const occupancyRate=((soldNights/availableRoomNights)*100).toFixed(1)+'%';
+    const adr=closedNights?Math.round(roomRev/closedNights):0;
+    const revpar=Math.round(roomRev/availableRoomNights);
     const types=Object.entries(roomTypes).map(([id,t])=>{
       const rows=closed.filter(b=>findRoom(b.roomId)?.typeId===id);
       const sum=rows.reduce((s,b)=>s+b.total,0);
       return `<div class="type-sales"><div class="between"><b>${esc(t.name)}</b><strong>${money(sum)}</strong></div><progress value="${sum}" max="${total||1}"></progress><small>${rows.length} đơn hoàn tất</small></div>`;
     });
     return `<div class="between op-tools"><label>Kỳ báo cáo　<input id="report-period" type="month" max="${today.slice(0,7)}" value="${month}"></label><div class="inline">${btn('csv','Tải CSV')}${btn('print','In báo cáo')}</div></div>
-      ${metrics({'Doanh thu đã trả phòng':money(total),'Tiền phòng':money(total-extras),'Dịch vụ phát sinh':money(extras),'Thực thu trong tháng':money(receipts)})}
+      ${metrics({'Doanh thu đã trả phòng':money(total),'Tiền phòng':money(roomRev),'Dịch vụ phát sinh':money(extras),'Thực thu trong tháng':money(receipts)})}
+      ${metrics({'Công suất tháng (Occupancy)':occupancyRate,'Đêm phòng đã bán':soldNights+' / '+availableRoomNights,'Giá TB/đêm (ADR)':money(adr),'Doanh thu/phòng (RevPAR)':money(revpar)})}
       <div class="duo">${panel('Doanh thu theo hạng phòng',types.join(''))}${payments(month)}</div>
-      <p class="op-help">Doanh thu tính theo ngày trả phòng thực tế. Thực thu tính theo thời điểm thu tiền, bao gồm tiền cọc.</p>`;
+      <p class="op-help">Doanh thu, ADR và RevPAR tính theo đơn đã trả phòng trong kỳ. Công suất tháng tính theo tổng số đêm phòng đã đặt và đang lưu trú trên tổng quỹ đêm phòng (${rooms.length} phòng × ${daysInMonth} ngày).</p>`;
   }
   function csv(){
     const data=[['Mã đơn','Phòng','Ngày trả phòng','Tiền phòng','Dịch vụ','Tổng tiền']];

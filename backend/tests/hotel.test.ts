@@ -96,4 +96,68 @@ test('Stellarys: separate users, concurrent inventory, staff and payments', asyn
   assert.equal((await state(guest)).user,null);
   await post(guest,'login',login('guest'));
   assert.equal((await state(guest)).user.email,'guest@example.com');
+
+  // --- Extended feature tests: Voucher, Points, Invoice, Reviews, Amenities, Contact, OTP Reset, Bank Webhook ---
+  // 1. Voucher apply + restore on cancel
+  const vCheckIn = date(12), vCheckOut = date(13);
+  const vOrder = {
+    name:'An',email:'an@example.com',phone:'0900000000',type:'family',quantity:1,adult:2,baby:0,child:0,
+    checkIn:vCheckIn,checkOut:vCheckOut,arrival:'14:00',payment:'Chuyển khoản ngân hàng',
+    voucher:'STELLARYS10',quotedTotal:1350000,quotedDeposit:270000
+  };
+  await post(guest,'bookings',vOrder);
+  const vBooking = (await state(guest)).bookings.find((b:any)=>b.checkIn===vCheckIn && b.status==='PENDING');
+  assert.equal(vBooking.voucherCode,'STELLARYS10');
+  assert.equal(vBooking.discount,150000);
+  const vAfterUse = (await state(manager)).manage.vouchers.find((v:any)=>v.code==='STELLARYS10');
+  assert.equal(vAfterUse.usedCount,1);
+
+  // 2. Bank Webhook automatic payment + idempotency
+  const wh = await staff.post('/api/webhooks/bank-transfer').set('X-Stellarys','1')
+    .send({content:`Thanh toan ${vBooking.code}`,amount:270000,transactionId:'TX-AUTO-001'}).expect(200);
+  assert.equal(wh.body.applied,270000);
+  const whDup = await staff.post('/api/webhooks/bank-transfer').set('X-Stellarys','1')
+    .send({content:`Thanh toan ${vBooking.code}`,amount:270000,transactionId:'TX-AUTO-001'}).expect(200);
+  assert.equal(whDup.body.duplicate,true);
+
+  // 3. Cancel unpaid voucher booking restores usedCount
+  const vOrder2 = {...vOrder,checkIn:date(14),checkOut:date(15)};
+  await post(guest,'bookings',vOrder2);
+  const vB2 = (await state(guest)).bookings.find((b:any)=>b.checkIn===date(14) && b.status==='PENDING');
+  assert.equal((await state(manager)).manage.vouchers.find((v:any)=>v.code==='STELLARYS10').usedCount,2);
+  await post(guest,'bookings/'+vB2.code+'/cancel');
+  assert.equal((await state(manager)).manage.vouchers.find((v:any)=>v.code==='STELLARYS10').usedCount,1);
+
+  // 4. Loyalty points earned on checkout + VAT invoice created + Review submitted & approved
+  const guestUser = (await state(guest)).user;
+  await db.user.update({where:{id:guestUser.id},data:{points:50}});
+  // Book & redeem 50 points (-50,000đ) -> cancel -> points refunded!
+  const ptsOrder = {
+    name:'An',email:'an@example.com',phone:'0900000000',type:'family',quantity:1,adult:2,baby:0,child:0,
+    checkIn:date(16),checkOut:date(17),arrival:'14:00',payment:'Thanh toán tại khách sạn',
+    redeemPoints:50,quotedTotal:1450000,quotedDeposit:290000
+  };
+  await post(guest,'bookings',ptsOrder);
+  assert.equal((await state(guest)).user.points,0);
+  const ptsBooking = (await state(guest)).bookings.find((b:any)=>b.checkIn===date(16) && b.status==='PENDING');
+  assert.equal(ptsBooking.redeemedPoints,50);
+  await post(guest,'bookings/'+ptsBooking.code+'/cancel');
+  assert.equal((await state(guest)).user.points,50);
+  assert.ok((await state(guest)).pointHistory.length >= 2);
+  // Check VAT invoice was created for the checked-out booking `item`
+  assert.ok(closed.invoiceNumber && closed.invoiceNumber.startsWith('INV-'));
+  assert.ok(closed.vatAmount > 0);
+
+  // 5. Amenity CRUD & Contact message
+  await post(manager,'amenities',{icon:'spa',titleVi:'Phòng Gym 24/7',titleEn:'24/7 Fitness',descVi:'Trang thiết bị hiện đại.',descEn:'Modern fitness equipment.',sortOrder:5});
+  assert.equal((await state(guest)).amenities.length,5);
+  await post(agent(),'contact',{name:'Khách thử',email:'khach@example.com',phone:'0909111222',message:'Xin tư vấn đặt phòng đoàn 10 người.'});
+  assert.equal((await state(manager)).manage.messages.length,1);
+
+  // 6. OTP Forgot Password & Reset Password
+  const otpRes = await post(agent(),'forgot-password',{email:'second@example.com'});
+  assert.match(otpRes.body.devCode,/^\d{6}$/);
+  await post(agent(),'reset-password',{email:'second@example.com',code:otpRes.body.devCode,password:'new-secure-pass'});
+  await post(second,'login',{email:'second@example.com',password:'new-secure-pass'});
+  assert.equal((await state(second)).user.email,'second@example.com');
 });

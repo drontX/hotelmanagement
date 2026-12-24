@@ -18,11 +18,11 @@
   const roomLabels = { EMPTY: 'Trống', OCCUPIED: 'Đang có khách', NEEDS_CLEANING: 'Cần dọn', CLEANING: 'Đang dọn', MAINTENANCE: 'Bảo trì' };
   const cleaningOptions = { NEEDS_CLEANING: 'Cần dọn', CLEANING: 'Đang dọn', EMPTY: 'Đã dọn' };
   const bookingLabels = { PENDING: 'Chờ nhận phòng', CHECKED_IN: 'Đang lưu trú', CHECKED_OUT: 'Đã trả phòng', CANCELED: 'Đã hủy' };
-  const sectionLabels = { overview: 'Tổng quan', rooms: 'Sơ đồ phòng', calendar: 'Lịch phòng', bookings: 'Đặt phòng', desk: 'Nhận / trả phòng', housekeeping: 'Buồng phòng', assignments: 'Phân công vệ sinh', rates: 'Hạng phòng & Phòng', cashier: 'Sổ thu', reports: 'Báo cáo', staff: 'Nhân sự', settings: 'Cài đặt' };
+  const sectionLabels = { overview: 'Tổng quan', rooms: 'Sơ đồ phòng', calendar: 'Lịch phòng', bookings: 'Đặt phòng', desk: 'Nhận / trả phòng', housekeeping: 'Buồng phòng', assignments: 'Phân công vệ sinh', rates: 'Hạng phòng & Phòng', cashier: 'Sổ thu', reports: 'Báo cáo', marketing: 'Ưu đãi & Phản hồi', staff: 'Nhân sự', settings: 'Cài đặt' };
 
   const roles = {
     guest: { title: 'Guest', name: 'Khách lưu trú', description: 'Xem phòng, đặt phòng và tra cứu đơn của bạn.' },
-    manager: { title: 'Manager', name: 'Quản lý', description: 'Phân công vệ sinh, theo dõi vận hành và xem báo cáo.', sections: ['overview', 'rooms', 'calendar', 'bookings', 'desk', 'housekeeping', 'assignments', 'rates', 'cashier', 'reports'] },
+    manager: { title: 'Manager', name: 'Quản lý', description: 'Phân công vệ sinh, theo dõi vận hành và xem báo cáo.', sections: ['overview', 'rooms', 'calendar', 'bookings', 'desk', 'housekeeping', 'assignments', 'rates', 'cashier', 'reports', 'marketing'] },
     receptionist: { title: 'Receptionist', name: 'Lễ tân', description: 'Quản lý đặt phòng, nhận phòng và trả phòng cho khách.', sections: ['bookings', 'desk', 'rooms', 'calendar', 'cashier'] },
     housekeeping: { title: 'Housekeeping', name: 'Nhân viên vệ sinh', description: 'Nhận thông báo và cập nhật những phòng được phân công.', sections: ['housekeeping', 'rooms'] },
     owner: { title: 'Owner / Admin', name: 'Chủ khách sạn', description: 'Quản lý vận hành, nhân sự và cấu hình.', sections: Object.keys(sectionLabels) },
@@ -113,7 +113,9 @@
       if(!roomTypes[t.id]) roomTypes[t.id] = {name:t.name,image:'ui/images/resort.png',view:'',amenities:['breakfast'],beds:1,bedLabel:t.bedLabel||'King',area:t.area||30,description:t.description||''};
       const imgs = Array.isArray(t.images) && t.images.length ? t.images : (defaultGallery[t.id] || [roomTypes[t.id].image]);
       Object.assign(roomTypes[t.id],{
-        name:t.name||roomTypes[t.id].name,price:t.price,capacity:t.capacity,
+        name:t.name||roomTypes[t.id].name,price:t.price,
+        weekendRate:t.weekendRate||t.price,holidayRate:t.holidayRate||t.price,
+        capacity:t.capacity,
         area:t.area||roomTypes[t.id].area,bedLabel:t.bedLabel||roomTypes[t.id].bedLabel,
         description:t.description||roomTypes[t.id].description,images:imgs,image:imgs[0]||roomTypes[t.id].image
       });
@@ -237,24 +239,48 @@
     return rooms.filter((room) => room.typeId === typeId && available(room, dates));
   }
 
+  const vietnamHolidays = new Set(['01-01','04-30','05-01','09-02']);
+  function nightlySubtotal(type, dates) {
+    const base = type.price;
+    const wk = type.weekendRate && type.weekendRate > 0 ? type.weekendRate : base;
+    const hol = type.holidayRate && type.holidayRate > 0 ? type.holidayRate : base;
+    if (!dates.checkIn || (wk === base && hol === base)) return { baseSubtotal: base * dates.nights, weekendNights: 0, holidayNights: 0 };
+    const startMs = Date.parse(dates.checkIn + 'T00:00:00Z');
+    let baseSubtotal = 0, weekendNights = 0, holidayNights = 0;
+    for (let i = 0; i < dates.nights; i++) {
+      const d = new Date(startMs + i * dayLength);
+      const md = d.toISOString().slice(5, 10);
+      const dow = d.getUTCDay();
+      if (vietnamHolidays.has(md)) { baseSubtotal += hol; holidayNights++; }
+      else if (dow === 5 || dow === 6) { baseSubtotal += wk; weekendNights++; }
+      else { baseSubtotal += base; }
+    }
+    return { baseSubtotal, weekendNights, holidayNights };
+  }
+
   function quoteStay(type, dates) {
-    const baseSubtotal = type.price * dates.nights;
+    const { baseSubtotal, weekendNights, holidayNights } = nightlySubtotal(type, dates);
     const stayRate = dates.nights >= 30 ? 0.25 : dates.nights >= 7 ? 0.15 : 0;
     const workRate = options.work ? 0.10 : 0;
     const autoRate = Math.max(stayRate, workRate);
     const autoDiscount = Math.round(baseSubtotal * autoRate);
     const afterAuto = baseSubtotal - autoDiscount;
     const vCode = (options.voucher || '').trim().toUpperCase();
-    const vObj = (state?.vouchers || []).find(v => v.code === vCode);
+    const vObj = (state?.vouchers || []).find(v => v.code === vCode && dates.nights >= (v.minNights || 1));
     const voucherDiscount = vObj
       ? (vObj.type === 'percent' ? Math.round(afterAuto * vObj.value / 100) : Math.min(vObj.value, Math.round(afterAuto * 0.5)))
       : 0;
+    const afterVoucher = Math.max(0, afterAuto - voucherDiscount);
+    const maxPtsPerRoom = Math.floor((afterVoucher * 0.3) / 1000);
+    const availPerRoom = (!state?.adminRole && profile?.points > 0) ? Math.floor((options.redeemPoints || 0) / Math.max(1, options.quantity)) : 0;
+    const redeemedPoints = Math.min(Math.max(0, availPerRoom), maxPtsPerRoom);
+    const pointsDiscount = redeemedPoints * 1000;
     const petRate = options.pet ? (options.petTier === 'medium' ? 300000 : options.petTier === 'small' ? 150000 : 0) : 0;
     const petSurcharge = petRate * dates.nights;
-    const discountAmount = autoDiscount + voucherDiscount;
+    const discountAmount = autoDiscount + voucherDiscount + pointsDiscount;
     const total = Math.max(0, baseSubtotal - discountAmount + petSurcharge);
     const depositAmount = dates.requiresDeposit ? Math.round(total * depositRate) : 0;
-    return { baseSubtotal, autoRate, autoDiscount, voucherDiscount, voucherCode: vObj ? vObj.code : '', petSurcharge, discountAmount, total, depositAmount, balance: total - depositAmount };
+    return { baseSubtotal, weekendNights, holidayNights, autoRate, autoDiscount, voucherDiscount, voucherCode: vObj ? vObj.code : '', maxPtsPerRoom, redeemedPoints, pointsDiscount, petSurcharge, discountAmount, total, depositAmount, balance: total - depositAmount };
   }
 
 
@@ -361,7 +387,7 @@
   const action = (href, label, cls='gold') => `<a class="${cls}" href="#${href}">${label}</a>`;
 
   const guestName = () => state.adminRole?'':profile.name||'';
-  const options = {adult:2, baby:0, child:0, quantity:1, work:false, pet:false, petTier:'none', voucher:''};
+  const options = {adult:2, baby:0, child:0, quantity:1, work:false, pet:false, petTier:'none', voucher:'', redeemPoints:0};
   let lang = (()=>{ try { return localStorage.getItem('stellarys-lang')==='en'?'en':'vi'; } catch { return 'vi'; } })();
   document.documentElement.lang = lang;
   let tab = 'all', selectedBooking, deskStatus = 'PENDING';
@@ -591,6 +617,7 @@
         </div>
         <div class="stack">
           <b>${t('Chi tiết lưu trú','Stay details')}</b>
+          ${b.invoiceNumber?`<small>${t('Số hóa đơn VAT','VAT Invoice')}: <strong>${escape(b.invoiceNumber)}</strong></small>`:''}
           <span>${escape(typeName)} · ${t('Phòng','Room')} ${escape(rm?.roomNumber||'—')}</span>
           <span>${displayDate(b.checkIn)} – ${displayDate(b.checkOut)} · ${b.guests} ${t('khách','guests')}</span>
           <small>${t('Trạng thái','Status')}: <strong>${bookingLabel(b.status)}</strong></small>
@@ -601,6 +628,7 @@
         ${row(t('Tiền phòng','Room charge'), money(b.total - extras + (b.discount||0)))}
         ${b.discount?row(t('Ưu đãi / Voucher','Discount / Voucher'), '−' + money(b.discount)):''}
         ${charges.map(c=>row(escape(c.label), money(c.amount))).join('')}
+        ${b.vatAmount?row(t('Trong đó thuế GTGT (8%)','Includes VAT (8%)'), money(b.vatAmount)):''}
         <hr>
         <h3>${row(t('Tổng thanh toán','Total'), money(b.total))}</h3>
         ${row(t('Đã thanh toán','Paid'), money(b.paid))}
@@ -637,8 +665,11 @@
         ['dining', t('Nhà hàng & Bữa sáng','Fine Dining & Breakfast'), t('Buffet sáng Á – Âu miễn phí cho mọi hạng phòng cùng quầy cà phê đặc sản.','Complimentary Asian & Western breakfast buffet plus specialty coffee bar.')],
         ['shuttle', t('Đưa đón sân bay 24/7','24/7 Airport Shuttle'), t('Xe riêng đón tiễn sân bay Tân Sơn Nhất chỉ 20 phút di chuyển.','Private airport transfers to Tan Son Nhat in just 20 minutes.')]
       ];
+      const list = (state.amenities && state.amenities.length)
+        ? state.amenities.map(a => [a.icon, lang === 'en' ? a.titleEn : a.titleVi, lang === 'en' ? a.descEn : a.descVi])
+        : items;
       amenEl.innerHTML = `<div><small>${t('TRẢI NGHIỆM TẠI STELLARYS','EXPERIENCE STELLARYS')}</small><h2>${t('Tiện ích nổi bật','Signature amenities')}</h2></div>
-        <div class="quad">${items.map(([ico,title,desc])=>`<article class="amenity-card"><span class="amenity-ico">${lineIcon(ico)}</span><h3>${title}</h3><p>${desc}</p></article>`).join('')}</div>`;
+        <div class="quad">${list.map(([ico,title,desc])=>`<article class="amenity-card"><span class="amenity-ico">${lineIcon(ico)}</span><h3>${title}</h3><p>${desc}</p></article>`).join('')}</div>`;
     }
     const revEl = $('#reviews');
     if(revEl) {
@@ -647,8 +678,12 @@
         ['David L.', 'Premier Pool View', '4.9 / 5', t('Vị trí ngay trung tâm Quận 1 nhưng bên trong cực kỳ yên tĩnh. Bữa sáng ngon và sạch sẽ.','Right in District 1 yet remarkably peaceful inside. Delicious breakfast and spotless rooms.')],
         ['Hoàng Phúc T.', 'Deluxe Garden', '5.0 / 5', t('Đặt phòng trực tuyến rõ ràng, quét QR kiểm tra đơn tiện lợi. Sẽ quay lại trong chuyến công tác tới.','Clear online booking and handy QR check-in slip. Will definitely return on my next business trip.')]
       ];
-      revEl.innerHTML = `<div class="between"><div><small>${t('ĐÁNH GIÁ TỪ KHÁCH LƯU TRÚ','GUEST REVIEWS')}</small><h2>${t('Được khách hàng tin chọn','Trusted by our guests')}</h2></div><span class="review-pill">4.9 / 5 · 320+ ${t('đánh giá','reviews')}</span></div>
-        <div class="trio">${reviews.map(([author,room,score,quote])=>`<article class="review-card stack"><div class="between"><span class="review-score">${score}</span><small>${room}</small></div><p>“${quote}”</p><strong>${author}</strong></article>`).join('')}</div>`;
+      const stats = state.reviewStats || {count:0,average:0};
+      const typeName = id => roomTypes[id]?.name || 'Stellarys';
+      const dbReviews = state.reviews || [];
+      revEl.innerHTML = `<div class="between"><div><small>${t('ĐÁNH GIÁ TỪ KHÁCH LƯU TRÚ','GUEST REVIEWS')}</small><h2>${t('Được khách hàng tin chọn','Trusted by our guests')}</h2></div>${stats.count?`<span class="review-pill">${stats.average.toFixed(1)} / 5 · ${stats.count} ${t('đánh giá','reviews')}</span>`:''}</div>
+        ${dbReviews.length?`<div class="trio">${dbReviews.slice(0,3).map(r=>`<article class="review-card stack"><div class="between"><span class="review-score">${r.rating}.0 / 5</span><small>${escape(typeName(r.roomTypeId))}</small></div><p>“${escape(r.comment)}”</p><strong>${escape(r.guestName)}</strong>${r.reply?`<div class="review-reply"><b>${t('Phản hồi từ khách sạn','Hotel reply')}</b><p>${escape(r.reply)}</p></div>`:''}</article>`).join('')}</div>`
+          :`<p class="soft">${t('Chưa có đánh giá nào được hiển thị.','No reviews to display yet.')}</p>`}`;
     }
     const mapEl = $('#contact-map');
     if(mapEl) {
@@ -676,7 +711,25 @@
           </div>
           <a class="text-button" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${mapQuery}">${t('Mở chỉ đường trên Google Maps ↗','Open in Google Maps ↗')}</a>
         </div>
-      </div>`;
+      </div>
+      <form id="contact-form" class="contact-form stack">
+        <div><small>${t('GỬI YÊU CẦU','SEND A REQUEST')}</small><h3>${t('Liên hệ với lễ tân','Contact our concierge')}</h3><p>${t('Để lại lời nhắn về đặt phòng đoàn, sự kiện hay yêu cầu đặc biệt. Chúng tôi phản hồi trong 24 giờ.','Leave a message about group bookings, events or special requests. We reply within 24 hours.')}</p></div>
+        <div class="trio">
+          ${field(t('Họ và tên *','Full name *'),'name','text','','required minlength="2" maxlength="80"')}
+          ${field('Email *','email','email','','required maxlength="254"')}
+          ${field(t('Số điện thoại','Phone'),'phone','tel','','maxlength="20"')}
+        </div>
+        <label>${t('Nội dung *','Message *')}<textarea name="message" rows="4" required minlength="10" maxlength="1000"></textarea></label>
+        <div class="inline"><button class="gold">${t('Gửi lời nhắn','Send message')}</button><span id="contact-status" role="status"></span></div>
+      </form>`;
+      $('#contact-form').onsubmit = e => {
+        e.preventDefault();
+        const form = e.target;
+        send('contact', Object.fromEntries(new FormData(form)), () => {
+          form.reset();
+          $('#contact-status').textContent = t('Đã gửi. Cảm ơn bạn đã liên hệ!','Sent. Thank you for reaching out!');
+        });
+      };
     }
   }
 
@@ -789,6 +842,15 @@
         <button type="button" class="outline" id="apply-voucher">${t('Áp dụng','Apply')}</button>
       </div>
       ${vouchersList.length?`<div class="inline voucher-chips">${vouchersList.map(v=>`<button type="button" class="chip-btn${options.voucher===v.code?' active':''}" data-voucher-pick="${escape(v.code)}">${escape(v.label)}</button>`).join('')}</div>`:''}
+      ${!state.adminRole && (profile.points||0)>0 ? `<div class="points-redeem-box stack">
+        <div class="between"><b>${t('Đổi điểm thành viên','Redeem member points')}</b><span>${t('Hiện có','Balance')}: <strong>${profile.points} ${t('điểm','pts')}</strong> (1 ${t('điểm','pt')} = 1.000đ)</span></div>
+        <div class="voucher-row">
+          <input type="number" id="redeem-points-input" min="0" max="${Math.min(profile.points, q.maxPtsPerRoom * qty)}" step="1" value="${q.redeemedPoints * qty}" placeholder="${t('Nhập số điểm muốn đổi','Points to redeem')}">
+          <button type="button" class="outline" id="apply-points">${t('Áp dụng','Apply')}</button>
+          <button type="button" class="chip-btn" id="max-points">${t('Dùng tối đa','Use max')} (${Math.min(profile.points, q.maxPtsPerRoom * qty)})</button>
+        </div>
+        <small>${t('Tối đa 30% tiền phòng sau ưu đãi. Điểm sẽ được hoàn lại nếu bạn hủy đơn.','Up to 30% of room subtotal after discounts. Points are refunded upon cancellation.')}</small>
+      </div>` : ''}
       ${options.work?field(t('Tên công ty và mã số thuế','Company name & tax ID'),'company'):''}${options.pet?field(t('Ghi chú thú cưng','Pet notes'),'pets'):''}</div>
       <div class="box stack"><h3>${t('Cá nhân hóa kỳ nghỉ','Personalize your stay')}</h3>${field(t('Thời gian đến dự kiến','Estimated arrival'),'arrival','time',state.settings.checkIn)}
       ${field(t('Yêu cầu đặc biệt (không bắt buộc)','Special requests (optional)'),'note','text','','maxlength="250"')}<p>${t('Yêu cầu tùy thuộc vào tình trạng phòng khi nhận.','Requests are subject to availability upon check-in.')}</p></div>
@@ -804,9 +866,11 @@
       <a class="text-button" target="_blank" rel="noopener" href="#booking-policy">${t('Xem chính sách lưu trú & biểu phí chi tiết ↗','View full stay policy & fees ↗')}</a></div></div>
       <aside class="box stack"><img src="${type.image}" alt=""><h3>${escape(type.name)}</h3><p>${type.area} m² · ${escape(type.bedLabel)} · ${escape(type.view)}</p><hr>
       ${row(t('Nhận phòng','Check-in'),displayDate(dates.checkIn))}${row(t('Trả phòng','Check-out'),displayDate(dates.checkOut))}${row(t('Thời gian','Duration'),dates.nights+' '+t('đêm','nights'))}${row(t('Số lượng','Quantity'),qty+' '+t('phòng','rooms'))}<hr>
-      ${row(`${money(type.price)} × ${dates.nights} × ${qty}`, money(q.baseSubtotal * qty))}
+      ${row(`${dates.nights} ${t('đêm','nights')} × ${qty} ${t('phòng','rooms')}`, money(q.baseSubtotal * qty))}
+      ${(q.weekendNights||q.holidayNights)?`<small class="soft">${t('Gồm ','Includes ')}${[q.weekendNights?`${q.weekendNights} ${t('đêm cuối tuần','weekend night(s)')}`:'',q.holidayNights?`${q.holidayNights} ${t('đêm ngày lễ','holiday night(s)')}`:''].filter(Boolean).join(', ')}</small>`:''}
       ${q.autoDiscount?row(t(`Ưu đãi tự động (-${Math.round(q.autoRate*100)}%)`,`Auto discount (-${Math.round(q.autoRate*100)}%)`), '−'+money(q.autoDiscount*qty)):''}
       ${q.voucherDiscount?row(`Voucher ${q.voucherCode}`, '−'+money(q.voucherDiscount*qty)):''}
+      ${q.pointsDiscount?row(t(`Đổi ${q.redeemedPoints*qty} điểm`,`Redeem ${q.redeemedPoints*qty} pts`), '−'+money(q.pointsDiscount*qty)):''}
       ${q.petSurcharge?row(t('Phụ phí thú cưng','Pet surcharge'), '+'+money(q.petSurcharge*qty)):''}
       ${row(t('Cần đặt cọc','Deposit due'),money(depositGroup))}${row(t('Trả khi nhận phòng','Pay at check-in'),money(balanceGroup))}
       <h3>${row(t('Tổng cộng','Total'),money(totalGroup))}</h3><hr>
@@ -830,6 +894,15 @@
     };
     $('#apply-voucher').onclick = () => applyVoucher($('#voucher-input').value);
     form.querySelectorAll('[data-voucher-pick]').forEach(btn => btn.onclick = () => applyVoucher(btn.dataset.voucherPick === options.voucher ? '' : btn.dataset.voucherPick));
+    const maxAllowedPts = Math.min(profile.points || 0, q.maxPtsPerRoom * qty);
+    if($('#apply-points')) $('#apply-points').onclick = () => {
+      options.redeemPoints = Math.max(0, Math.min(maxAllowedPts, Math.floor(Number($('#redeem-points-input').value) || 0)));
+      checkout();
+    };
+    if($('#max-points')) $('#max-points').onclick = () => {
+      options.redeemPoints = options.redeemPoints >= maxAllowedPts ? 0 : maxAllowedPts;
+      checkout();
+    };
     form.elements.other.onchange = e => {
       $('#visitor-box').hidden = form.elements.visitor.disabled = !e.target.checked;
       form.elements.visitor.required = e.target.checked;
@@ -838,9 +911,10 @@
       e.preventDefault();
       if(!state.signedIn) return;
       const data=Object.fromEntries(new FormData(form));
-      send('bookings',{...data,...options,type:selectedTypeId,checkIn:dates.checkIn,checkOut:dates.checkOut,
+      send('bookings',{...data,...options,redeemPoints:q.redeemedPoints*qty,type:selectedTypeId,checkIn:dates.checkIn,checkOut:dates.checkOut,
         quotedTotal:totalGroup,quotedDeposit:depositGroup},({groupId})=>{
         options.voucher='';
+        options.redeemPoints=0;
         rememberStay();
         selectedTypeId=null;
         guestNotice='';
@@ -859,6 +933,7 @@
       <h3>${escape(type.name)} · ${room.roomNumber}</h3>${displayDate(item.checkIn)} – ${displayDate(item.checkOut)} · ${item.guests} ${t('khách','guests')}
       <p>${escape(item.guestName)} · ${escape(item.payment || t('Thanh toán tại khách sạn','Pay at hotel'))}</p></div>
       ${detail?'':`<div class="stack"><h3>${money(item.total)}</h3>${action('chi-tiet/'+item.code,t('Xem chi tiết','View details'))}
+      ${item.status==='CHECKED_OUT'&&!item.reviewed?`<button type="button" class="outline" data-review-write="${escape(item.code)}">${t('Viết đánh giá','Write a review')}</button>`:item.reviewed?`<small>${t('Đã gửi đánh giá','Review submitted')}</small>`:''}
       ${pending?`<button class="text-button" data-cancel="${escape(item.code)}">${t('Hủy đặt phòng','Cancel booking')}</button>`:action('phong',t('Đặt lại','Book again'),'text-button')}</div>`}</div>
       ${detail?`<hr>${item.discount?row(t('Ưu đãi / Voucher','Discount / Voucher'),'−'+money(item.discount)):''}${(item.charges||[]).map(c=>row(escape(c.label),money(c.amount))).join('')}${row(t('Tổng chi phí lưu trú','Total stay cost'),money(item.total))}<p>${paymentDetail(item)}</p><p>${escape(item.preferences)} ${escape(item.note)}</p>`:''}</article>`;
   }
@@ -884,9 +959,16 @@
       return;
     }
     const tabs = {all:t('Tất cả','All'),PENDING:bookingLabel('PENDING'),CHECKED_IN:bookingLabel('CHECKED_IN'),CHECKED_OUT:bookingLabel('CHECKED_OUT'),CANCELED:bookingLabel('CANCELED')};
-    $('#page').innerHTML = `<small>${t('Tài khoản / Đơn của tôi','Account / My stays')}</small><div class="between"><h1>${t('Kỳ nghỉ của tôi','My stays')}</h1><button class="outline" data-do="password">${t('Đổi mật khẩu','Change password')}</button></div><p>${t('Theo dõi, quản lý và tìm lại những chuyến đi của bạn.','Track, manage, and review your reservations.')}</p>
+    const ptsLog = (state.pointHistory || []);
+    const ptsCard = profile.role==='guest' ? `<section class="box stack points-history-card">
+      <div class="between"><h3>${t('Điểm thành viên Stellarys','Stellarys Loyalty Points')}</h3><span class="review-pill">${profile.points||0} ${t('điểm','pts')} ≈ ${money((profile.points||0)*1000)}</span></div>
+      <p>${t('Tích 1 điểm cho mỗi 10.000đ khi trả phòng. Dùng trực tiếp ở bước Đặt phòng để giảm tối đa 30% tiền phòng.','Earn 1 point per 10,000₫ upon check-out. Redeem directly at checkout for up to 30% off room charges.')}</p>
+      ${ptsLog.length ? `<div class="stack">${ptsLog.slice(0,8).map(p=>`<div class="between pts-row"><span><strong>${escape(p.description)}</strong><small>${new Date(p.createdAt).toLocaleDateString('vi-VN')}</small></span><b class="${p.points>=0?'green':''}">${p.points>=0?'+':''}${p.points} ${t('điểm','pts')}</b></div>`).join('')}</div>` : `<small>${t('Chưa có giao dịch điểm nào.','No point transactions yet.')}</small>`}
+    </section>` : '';
+    $('#page').innerHTML = `<small>${t('Tài khoản / Đơn của tôi','Account / My stays')}</small><div class="between"><h1>${t('Kỳ nghỉ của tôi','My stays')}</h1><div class="inline">${profile.role==='guest'?`<span class="review-pill">${profile.points||0} ${t('điểm thành viên','member pts')}</span>`:''}<button class="outline" data-do="password">${t('Đổi mật khẩu','Change password')}</button></div></div><p>${t('Theo dõi, quản lý và tìm lại những chuyến đi của bạn.','Track, manage, and review your reservations.')}</p>
       ${guestNotice?message(guestNotice):''}<div class="inline">${Object.entries(tabs).map(([key,title])=>`<button class="${tab===key?'gold':'outline'}" data-tab="${key}">${title} (${items.filter(i=>key==='all'||i.status===key).length})</button>`).join('')}</div>
       ${items.filter(i=>tab==='all'||i.status===tab).map(i=>orderCard(i)).join('') || `<p>${t('Chưa có đơn trong mục này.','No bookings in this category.')}</p>`}
+      ${ptsCard}
       <div class="box between">${t('Bạn cần hỗ trợ về kỳ nghỉ của bạn?','Need help with your stay?')}${action('booking-policy',t('Chính sách lưu trú →','Stay policy →'),'text-button')}</div>`;
   }
 
@@ -1021,22 +1103,32 @@
   }
   function rates(){
     if(!canAccess('assignments')) return '';
-    const imageChoices = ['ui/images/resort.png','ui/images/garden.png','ui/images/pool.png','ui/images/suite.png'];
     const typeCards = Object.entries(roomTypes).map(([id,t])=>{
-      const currentImgs = (t.images && t.images.length ? t.images : [t.image]).join(', ');
+      const imgs = (t.images && t.images.length ? t.images : [t.image]);
       return `<form class="stack box room-type-form" data-room-type-edit="${id}">
         <h3>${escape(t.name)} <small>(${escape(id)})</small></h3>
         ${field('Tên hạng phòng','name','text',t.name,'required maxlength="80"')}
         <div class="duo">
-          ${field('Giá / đêm (đ)','price','number',t.price,'required min="1000" max="100000000"')}
+          ${field('Giá ngày thường (đ)','price','number',t.price,'required min="1000" max="100000000"')}
           ${field('Sức chứa (khách)','capacity','number',t.capacity,'required min="1" max="12"')}
+        </div>
+        <div class="duo">
+          ${field('Giá cuối tuần T6–T7 (đ)','weekendRate','number',t.weekendRate||t.price,'required min="1000" max="100000000"')}
+          ${field('Giá ngày lễ (đ)','holidayRate','number',t.holidayRate||t.price,'required min="1000" max="100000000"')}
         </div>
         <div class="duo">
           ${field('Diện tích (m²)','area','number',t.area,'required min="10" max="500"')}
           ${field('Loại giường','bedLabel','text',t.bedLabel,'required maxlength="60"')}
         </div>
         <label>Mô tả<textarea name="description" rows="2" maxlength="400">${escape(t.description||'')}</textarea></label>
-        <label>Danh sách ảnh (phân cách bằng dấu phẩy)<input name="images" value="${escape(currentImgs)}" placeholder="${imageChoices.join(', ')}"></label>
+        <div class="stack">
+          <label>Ảnh hạng phòng<input name="images" value="${escape(imgs.join(', '))}"></label>
+          <div class="upload-row">
+            <input type="file" accept="image/jpeg,image/png,image/webp" class="room-file-input" aria-label="Chọn ảnh tải lên">
+            <button type="button" class="outline" data-upload-room-image="${id}">Tải ảnh từ máy</button>
+          </div>
+          <div class="edit-thumbs">${imgs.map(src=>`<span class="edit-thumb"><img src="${escape(src)}" alt=""><button type="button" data-remove-img="${escape(src)}" aria-label="Xóa ảnh">×</button></span>`).join('')}</div>
+        </div>
         <button class="gold">Lưu hạng phòng</button>
       </form>`;
     }).join('');
@@ -1052,6 +1144,78 @@
         <button class="gold">Thêm phòng</button>
       </form>`) +
       panel(`Danh sách phòng (${rooms.length} phòng)`,`<div class="stack room-mgmt-list">${roomRows}</div>`);
+  }
+
+  const activityLabels={BOOKING_CREATED:'Tạo đơn',BOOKING_CANCELED:'Hủy đơn',CHECKED_IN:'Nhận phòng',CHECKED_OUT:'Trả phòng',
+    DEPOSIT_RECEIVED:'Thu cọc',ROOM_RELOCATED:'Đổi phòng',CHARGE_ADDED:'Thêm phí dịch vụ',
+    MAINTENANCE_REPORTED:'Báo hỏng phòng',MAINTENANCE_RELEASED:'Hoàn tất sửa phòng',
+    REVIEW_SUBMITTED:'Khách gửi đánh giá',REVIEW_APPROVED:'Duyệt đánh giá',REVIEW_HIDDEN:'Ẩn đánh giá',
+    REVIEW_PENDING:'Chuyển đánh giá về chờ duyệt',VOUCHER_CREATED:'Tạo mã khuyến mãi',VOUCHER_ENABLED:'Bật mã khuyến mãi',
+    VOUCHER_DISABLED:'Tắt mã khuyến mãi',AMENITY_CREATED:'Thêm tiện ích',AMENITY_UPDATED:'Cập nhật tiện ích',
+    AMENITY_ENABLED:'Bật tiện ích',AMENITY_DISABLED:'Ẩn tiện ích',IMAGE_UPLOADED:'Tải ảnh phòng',
+    ROOM_TYPE_UPDATED:'Cập nhật hạng phòng',PASSWORD_RESET:'Đặt lại mật khẩu OTP',
+    WEBHOOK_PAYMENT_RECEIVED:'Tự động nhận VietQR',SETTINGS_UPDATED:'Cập nhật cài đặt',RATE_UPDATED:'Đổi giá phòng'};
+  function renderMarketing(){
+    const m=state.manage||{vouchers:[],amenities:[],reviews:[],messages:[],activity:[]};
+    const reviewStatus={PENDING:'Chờ duyệt',APPROVED:'Đang hiển thị',HIDDEN:'Đã ẩn'};
+    const msgStatus={NEW:'Mới',READ:'Đã đọc',REPLIED:'Đã phản hồi'};
+    const time=v=>new Date(v).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Ho_Chi_Minh'});
+    const voucherRows=m.vouchers.map(v=>`<tr>
+      <td><strong>${escape(v.code)}</strong><small>${escape(v.label)}</small></td>
+      <td>${v.type==='percent'?v.value+'%':money(v.value)}</td>
+      <td>${v.minNights} đêm</td>
+      <td>${v.usedCount} / ${v.maxUses??'∞'}</td>
+      <td>${v.expiresAt?displayDate(v.expiresAt):'Không giới hạn'}</td>
+      <td>${badge(v.isActive?'Đang bật':'Đã tắt',v.isActive?'EMPTY':'MAINTENANCE')}</td>
+      <td><button type="button" class="text-button" data-voucher-toggle="${escape(v.id)}" data-active="${!v.isActive}">${v.isActive?'Tắt':'Bật'}</button></td>
+    </tr>`).join('');
+    const reviewItems=m.reviews.map(r=>`<article class="mod-item stack">
+      <div class="between"><span><strong>${escape(r.guestName)}</strong> · ${r.rating}/5 · ${escape(roomTypes[r.roomTypeId]?.name||'')}<small>${time(r.createdAt)}</small></span>${badge(reviewStatus[r.status]||r.status,r.status==='APPROVED'?'EMPTY':r.status==='HIDDEN'?'MAINTENANCE':'PENDING')}</div>
+      <p>“${escape(r.comment)}”</p>
+      <form class="inline mod-form" data-review-moderate="${escape(r.id)}">
+        <input name="reply" maxlength="400" placeholder="Phản hồi công khai (không bắt buộc)" value="${escape(r.reply||'')}">
+        <button class="gold" name="status" value="APPROVED">Duyệt</button>
+        <button class="outline" name="status" value="HIDDEN">Ẩn</button>
+      </form>
+    </article>`).join('');
+    const messageItems=m.messages.map(x=>`<article class="mod-item stack">
+      <div class="between"><span><strong>${escape(x.name)}</strong> · <a href="mailto:${escape(x.email)}">${escape(x.email)}</a>${x.phone?' · '+escape(x.phone):''}<small>${time(x.createdAt)}</small></span>${badge(msgStatus[x.status]||x.status,x.status==='NEW'?'PENDING':'EMPTY')}</div>
+      <p>${escape(x.message)}</p>
+      <div class="inline">${x.status!=='READ'?`<button type="button" class="outline" data-message-status="${escape(x.id)}" data-status="READ">Đánh dấu đã đọc</button>`:''}${x.status!=='REPLIED'?`<button type="button" class="text-button" data-message-status="${escape(x.id)}" data-status="REPLIED">Đã phản hồi</button>`:''}</div>
+    </article>`).join('');
+    const amenityRows=(m.amenities||[]).map(a=>`<tr>
+      <td><strong>${escape(a.titleVi)}</strong><small>${escape(a.titleEn)}</small></td>
+      <td>${escape(a.icon)}</td>
+      <td>${a.sortOrder}</td>
+      <td>${badge(a.isActive?'Đang hiện':'Đã ẩn',a.isActive?'EMPTY':'MAINTENANCE')}</td>
+      <td><button type="button" class="text-button" data-amenity-toggle="${escape(a.id)}" data-active="${!a.isActive}">${a.isActive?'Ẩn':'Hiện'}</button></td>
+    </tr>`).join('');
+    const activityRows=m.activity.map(a=>`<div class="log-row"><time>${time(a.createdAt)}</time><div><b>${escape(activityLabels[a.action]||a.action)}${a.target?' · '+escape(a.target):''}</b><small>${escape(a.actorName||'Hệ thống')}${a.detail?' · '+escape(a.detail):''}</small></div></div>`).join('');
+    return metrics({'Mã đang bật':m.vouchers.filter(v=>v.isActive).length,'Lượt dùng mã':m.vouchers.reduce((s,v)=>s+v.usedCount,0),
+        'Đánh giá chờ duyệt':m.reviews.filter(r=>r.status==='PENDING').length,'Tin nhắn mới':m.messages.filter(x=>x.status==='NEW').length})
+      + panel('Mã khuyến mãi',`<div class="table-scroll"><table class="booking-table voucher-table"><thead><tr><th>Mã</th><th>Giảm</th><th>Tối thiểu</th><th>Đã dùng</th><th>Hết hạn</th><th>Trạng thái</th><th></th></tr></thead><tbody>${voucherRows}</tbody></table></div>
+        <form id="new-voucher" class="operations-form voucher-form">
+          ${field('Mã (chữ in hoa, số)','code','text','','required pattern="[A-Za-z0-9]{3,20}"')}
+          <label>Loại giảm<select name="type"><option value="percent">Phần trăm (%)</option><option value="flat">Số tiền / phòng (đ)</option></select></label>
+          ${field('Giá trị','value','number','','required min="1"')}
+          ${field('Số đêm tối thiểu','minNights','number','1','required min="1" max="30"')}
+          ${field('Giới hạn lượt dùng','maxUses','number','','min="1" placeholder="Không giới hạn"')}
+          ${field('Ngày hết hạn','expiresAt','date','','')}
+          <button class="gold">Tạo mã</button>
+        </form>`)
+      + panel('Tiện ích hiển thị trang chủ',`<div class="table-scroll"><table class="booking-table voucher-table"><thead><tr><th>Tiện ích</th><th>Biểu tượng</th><th>Thứ tự</th><th>Trạng thái</th><th></th></tr></thead><tbody>${amenityRows}</tbody></table></div>
+        <form id="new-amenity" class="operations-form voucher-form">
+          ${field('Tên tiếng Việt','titleVi','text','','required minlength="2" maxlength="80"')}
+          ${field('Tên tiếng Anh','titleEn','text','','required minlength="2" maxlength="80"')}
+          <label>Biểu tượng<select name="icon"><option value="pool">Hồ bơi (pool)</option><option value="spa">Spa (spa)</option><option value="dining">Nhà hàng (dining)</option><option value="shuttle">Đưa đón (shuttle)</option><option value="pin">Vị trí (pin)</option></select></label>
+          ${field('Mô tả tiếng Việt','descVi','text','','required minlength="5" maxlength="240"')}
+          ${field('Mô tả tiếng Anh','descEn','text','','required minlength="5" maxlength="240"')}
+          ${field('Thứ tự','sortOrder','number','5','required min="0" max="99"')}
+          <button class="gold">Thêm tiện ích</button>
+        </form>`)
+      + panel('Đánh giá của khách',`<div class="stack">${reviewItems||'<p>Chưa có đánh giá.</p>'}</div>`)
+      + panel('Tin nhắn liên hệ',`<div class="stack">${messageItems||'<p>Chưa có tin nhắn.</p>'}</div>`)
+      + panel('Nhật ký hoạt động',`<div class="ledger">${activityRows||'<p>Chưa có hoạt động.</p>'}</div>`);
   }
 
   const renderSettings = () => panel('Thông tin khách sạn & lưu trú', `<form id="operations-settings" class="operations-form stack">
@@ -1078,16 +1242,21 @@
       <label>Tên chủ tài khoản<input name="bankOwner" maxlength="80" value="${escape(state.settings.bankOwner||'')}"></label>
     </div>
     <div class="inline"><button class="primary-button" type="submit">Lưu cấu hình</button></div></form>`) +
+    panel('Webhook xác nhận chuyển khoản tự động (SePay / Casso)',`<div class="stack">
+      <p>Cấu hình biến môi trường <code>BANK_WEBHOOK_SECRET</code> trên máy chủ và trỏ Webhook ngân hàng về endpoint sau để tự động gạch nợ khi tiền vào:</p>
+      <p><code>POST ${escape(location.origin)}/api/webhooks/bank-transfer</code></p>
+      <small>Header: <code>X-Webhook-Secret: &lt;secret&gt;</code> · Body JSON: <code>{"content": "ST-XXXXXXXX", "amount": 500000, "transactionId": "TX123"}</code></small>
+    </div>`) +
     panel('Sao lưu cơ sở dữ liệu cục bộ (SQLite)',`<div class="between">
       <p>Tải bản sao lưu tệp <code>backend/prisma/hotel.db</code> về máy tính để lưu trữ an toàn.</p>
       <a class="gold" href="/api/backup" download>Tải bản sao lưu (.db)</a>
     </div>`);
 
-  const navIcons={overview:'grid',rooms:'bed',calendar:'calendar',bookings:'calendar',desk:'account',housekeeping:'mark',assignments:'people',reports:'area',staff:'people',settings:'clock',rates:'bed',cashier:'calendar'};
+  const navIcons={marketing:'mark',overview:'grid',rooms:'bed',calendar:'calendar',bookings:'calendar',desk:'account',housekeeping:'mark',assignments:'people',reports:'area',staff:'people',settings:'clock',rates:'bed',cashier:'calendar'};
   function renderOperations(section) {
     const role=roles[state.adminRole];
     const titles={overview:state.adminRole==='manager'?'Điều hành ca':'Tổng quan kinh doanh',calendar:'Lịch phòng 14 ngày',bookings:'Quản lý đặt phòng',desk:'Nhận và trả phòng',
-      housekeeping:state.housekeeperId?'Công việc của tôi':'Buồng phòng',cashier:'Sổ thu trong ngày',reports:'Báo cáo kinh doanh',rates:'Quản lý hạng phòng & Phòng'};
+      housekeeping:state.housekeeperId?'Công việc của tôi':'Buồng phòng',cashier:'Sổ thu trong ngày',reports:'Báo cáo kinh doanh',rates:'Quản lý hạng phòng & Phòng',marketing:'Ưu đãi, đánh giá & liên hệ'};
     const links={...sectionLabels};
     if(state.adminRole==='manager') links.overview='Điều hành ca';
     if(state.housekeeperId) links.housekeeping='Việc của tôi';
@@ -1103,7 +1272,7 @@
       printReceipt,ui:opView,current:()=>state,reopen:code=>ops.handle('booking:'+code),rerender:route,
       setDesk:status=>{deskStatus=status;selectedBooking=null;}});
     const sections={overview:dashboard,rooms:ops.board,calendar:ops.calendar,bookings:reservations,desk,housekeeping:ops.tasks,
-      assignments:renderAssignments,reports:ops.reports,cashier:()=>ops.payments(dateInput()),rates,staff:renderStaff,settings:renderSettings};
+      assignments:renderAssignments,reports:ops.reports,cashier:()=>ops.payments(dateInput()),rates,staff:renderStaff,settings:renderSettings,marketing:renderMarketing};
     const quick=['bookings','desk','rooms','calendar'].includes(section)&&!state.housekeeperId;
     const buttons=quick?ops.btn('new','＋ Tạo đặt phòng','gold'):section==='housekeeping'&&canAccess('assignments')?action('quan-tri/assignments','Phân công'):'';
     $('#admin-content').innerHTML=`<header class="operations-title between"><div><h1>${titles[section]||links[section]}</h1></div>
@@ -1151,6 +1320,34 @@
   }
 
 
+  const originalPolicyVi = $('#policy')?.innerHTML || '';
+  function renderPolicy() {
+    const el = $('#policy');
+    if(!el) return;
+    if(lang === 'vi') { el.innerHTML = originalPolicyVi; return; }
+    el.innerHTML = `<small>Home  /  Support  /  Stay policy</small><h1>A clear stay from before you arrive</h1><b>Stay policy & fee schedule</b><p>Learn how rates work for families, pets, business travel, extended stays, and early departures.</p>
+      <div class="warm"><h3>Transparent pricing before confirmation</h3><p>Long-stay discounts, corporate rates, pet surcharges, and loyalty point redemptions are itemized directly at checkout before you confirm.</p></div>
+      <h2>01  /  Accompanying guests</h2>
+      <div class="duo"><article class="box stack"><h3>Children & bedding</h3><p>Ages are calculated on the check-in date.</p><div class="rule"><b>Under 6 years old</b><p>Complimentary stay and breakfast when sharing existing bedding with parents.</p></div>
+<div class="rule"><b>Ages 6 to 11</b><p>Complimentary shared bedding; optional breakfast surcharge of 150,000–400,000₫/child/night.</p></div>
+<div class="rule"><b>12 years and older</b><p>Counted toward adult room occupancy and standard rates.</p></div>
+<p>Guests under 18 must be accompanied by a parent or legal guardian.</p></article>
+      <article class="box stack"><h3>Pets & service animals</h3><p>Per room / per night surcharge</p><div class="rule"><b>Small · up to 5 kg</b><p>150,000₫ / night</p></div>
+<div class="rule"><b>Medium · 5–15 kg</b><p>300,000₫ / night</p></div>
+<div class="rule"><b>Large · over 15 kg</b><p>Please contact reception prior to booking</p></div><div class="notice"><h3>Service animals: Free</h3><p>No pet surcharge applies. Please notify us in advance so our team can assist you.</p></div></article></div>
+      <h2>02  /  Rates, discounts & loyalty points</h2><p>Discounts apply automatically to room charges (non-stackable between corporate and long-stay — the better discount applies).</p><div class="box stack">
+        <div class="scroll"><table><tr><td>Rate plan</td><td>Eligibility</td><td>Automatic discount</td><td>Notes</td></tr>
+<tr><td>Standard</td><td>1–6 nights</td><td>Listed daily / weekend / holiday rate</td><td>Weekend applies Fri–Sat</td></tr>
+<tr><td>Corporate</td><td>Business travel checkbox</td><td>10% off</td><td>Company name & tax code</td></tr>
+<tr><td>Extended stay</td><td>7–29 consecutive nights</td><td>15% off</td><td>Applied automatically</td></tr>
+<tr><td>Monthly stay</td><td>30 consecutive nights</td><td>25% off</td><td>Applied automatically</td></tr></table></div>
+<p>Stellarys Loyalty Points: earn 1 point per 10,000₫ upon check-out and redeem up to 30% of your next room charge (1 point = 1,000₫).</p>
+      </div>
+      <h2>03  /  Early check-out & cancellations</h2><p>Pending unpaid reservations can be canceled directly under My Stays (vouchers and redeemed points are restored automatically). For checked-in early departures:</p>
+      <div class="trio"><div class="notice stack"><b>48+ hours notice</b><h2>100% refund</h2><p>On remaining unused nights.</p></div><div class="warm stack"><b>24 to under 48 hours</b><h2>50% refund</h2><p>On remaining unused nights.</p></div><div class="soft stack"><b>Under 24 hours / no notice</b><h2>Non-refundable</h2><p>Applies to unannounced early departures.</p></div></div>
+      <p>Need assistance before booking? Reach out via our homepage contact form or hotline ${escape(state.settings.phone)}.</p>`;
+  }
+
   function showGuest(hash) {
     const t = translate;
     const authPage = ['dang-nhap','dang-ky'].includes(hash);
@@ -1165,7 +1362,7 @@
     $('#page').hidden = !page;
     $('#browse').hidden = page || policy;
     if(page) return hash==='dat-phong'?checkout():hash==='tra-cuu'?quickLookup():account(hash);
-    if(policy) return;
+    if(policy) { renderPolicy(); return; }
     selectedTypeId = null;
     searched = hash==='phong';
     $('#browse').classList.toggle('searching',searched);
@@ -1267,7 +1464,43 @@
       input.type = input.type==='password'?'text':'password';
       button.textContent = input.type==='password'?'Hiện':'Ẩn';
     }
-    if(d.do==='forgot') popup('Khôi phục tài khoản','Liên hệ người quản trị máy chủ để xác minh danh tính và đặt lại mật khẩu.');
+    if(d.do==='forgot') {
+      const t = translate;
+      popup(t('Khôi phục mật khẩu qua OTP','Reset password via OTP'),`<form id="forgot-step1" class="stack">
+        <p>${t('Nhập email tài khoản của bạn để nhận mã xác nhận 6 chữ số.','Enter your account email to receive a 6-digit verification code.')}</p>
+        ${field('Email','email','email','','required')}
+        <button class="gold">${t('Gửi mã xác nhận','Send verification code')}</button>
+      </form><form id="forgot-step2" class="stack" hidden>
+        <p id="forgot-msg" class="notice"></p>
+        <input type="hidden" name="email">
+        ${field(t('Mã OTP (6 chữ số)','OTP code (6 digits)'),'code','text','','required pattern="[0-9]{6}" maxlength="6" placeholder="123456"')}
+        ${field(t('Mật khẩu mới (tối thiểu 8 ký tự)','New password (min. 8 chars)'),'password','password','','required minlength="8" autocomplete="new-password"')}
+        <button class="gold">${t('Đặt lại mật khẩu','Reset password')}</button>
+      </form>`);
+      $('#forgot-step1').onsubmit = async ev => {
+        ev.preventDefault();
+        const emailVal = String(new FormData(ev.target).get('email')||'').trim();
+        try {
+          const res = await api('forgot-password',{email:emailVal});
+          $('#forgot-step1').hidden = true;
+          const s2 = $('#forgot-step2');
+          s2.hidden = false;
+          s2.elements.email.value = emailVal;
+          $('#forgot-msg').textContent = res.devCode
+            ? t(`Mã OTP cục bộ của bạn là: ${res.devCode} (hiệu lực 10 phút).`,`Your local OTP code is: ${res.devCode} (valid 10 mins).`)
+            : t('Nếu email tồn tại, mã xác nhận 6 số đã được gửi.','If the email exists, a 6-digit code has been sent.');
+        } catch(err) { popup(t('Lỗi','Error'), escape(err.message)); }
+      };
+      $('#forgot-step2').onsubmit = async ev => {
+        ev.preventDefault();
+        try {
+          await api('reset-password', Object.fromEntries(new FormData(ev.target)));
+          dialog.close();
+          popup(t('Thành công','Success'), `<p>${t('Đã đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.','Password has been reset. You can now sign in with your new password.')}</p>`);
+        } catch(err) { popup(t('Chưa thể đặt lại','Reset failed'), escape(err.message)); }
+      };
+      return;
+    }
     if(d.do==='password'){
       popup('Đổi mật khẩu',`<form id="change-pass" class="stack">${field('Mật khẩu hiện tại','current','password')}${field('Mật khẩu mới','password','password','','required minlength="8"')}<button class="gold">Lưu mật khẩu</button></form>`);
       $('#change-pass').onsubmit=event=>{
@@ -1301,6 +1534,64 @@
       button.closest('.toast-card')?.remove();
       if($('#admin-view').hidden) location.hash='quan-tri/bookings';
       setTimeout(()=>ops?.handle('booking:'+d.toastBooking), 80);
+      return;
+    }
+    if(d.voucherToggle) { send('vouchers/toggle',{id:d.voucherToggle,active:d.active==='true'},()=>saved('Đã cập nhật mã khuyến mãi.')); return; }
+    if(d.amenityToggle) { send('amenities/toggle',{id:d.amenityToggle,active:d.active==='true'},()=>saved('Đã cập nhật tiện ích.')); return; }
+    if(d.uploadRoomImage) {
+      const form = button.closest('form');
+      const fileInput = form?.querySelector('.room-file-input');
+      const file = fileInput?.files?.[0];
+      if(!file) return popup('Chọn ảnh','Vui lòng chọn một tệp ảnh (JPG, PNG, WebP) trước khi bấm tải lên.');
+      button.disabled = true;
+      button.textContent = 'Đang tải…';
+      const fd = new FormData();
+      fd.append('file', file);
+      fetch('/api/upload/room-image',{method:'POST',headers:{'X-Stellarys':'1'},body:fd})
+        .then(async r=>{const b=await r.json(); if(!r.ok) throw new Error(b.error||'Không thể tải ảnh.'); return b;})
+        .then(({path:imgPath})=>{
+          const inp = form.elements.images;
+          const list = String(inp.value||'').split(',').map(s=>s.trim()).filter(Boolean);
+          list.push(imgPath);
+          inp.value = list.join(', ');
+          fileInput.value = '';
+          const strip = form.querySelector('.edit-thumbs');
+          if(strip) strip.insertAdjacentHTML('beforeend',`<span class="edit-thumb"><img src="${escape(imgPath)}" alt=""><button type="button" data-remove-img="${escape(imgPath)}" aria-label="Xóa ảnh">×</button></span>`);
+          form.dataset.edited = '1';
+        })
+        .catch(err=>popup('Tải ảnh thất bại',escape(err.message)))
+        .finally(()=>{ button.disabled=false; button.textContent='Tải ảnh từ máy'; });
+      return;
+    }
+    if(d.removeImg) {
+      const form = button.closest('form');
+      const inp = form?.elements.images;
+      if(inp) {
+        const list = String(inp.value||'').split(',').map(s=>s.trim()).filter(x=>x && x!==d.removeImg);
+        inp.value = list.join(', ');
+        form.dataset.edited = '1';
+      }
+      button.closest('.edit-thumb')?.remove();
+      return;
+    }
+    if(d.messageStatus) { send('contact/status',{id:d.messageStatus,status:d.status},()=>saved('Đã cập nhật tin nhắn.')); return; }
+    if(d.reviewWrite) {
+      const t=translate, code=d.reviewWrite;
+      const levels={5:t('Tuyệt vời','Excellent'),4:t('Rất tốt','Very good'),3:t('Ổn','Good'),2:t('Chưa tốt','Fair'),1:t('Kém','Poor')};
+      popup(t('Đánh giá kỳ nghỉ','Review your stay'),`<form id="review-form" class="stack">
+        <p>${t('Mã đơn','Booking')} <b>${escape(code)}</b></p>
+        <label>${t('Mức độ hài lòng','Rating')}<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}">${n} / 5 · ${levels[n]}</option>`).join('')}</select></label>
+        <label>${t('Nhận xét (tối thiểu 10 ký tự)','Comment (min. 10 characters)')}<textarea name="comment" rows="4" required minlength="10" maxlength="600"></textarea></label>
+        <button class="gold">${t('Gửi đánh giá','Submit review')}</button></form>`);
+      $('#review-form').onsubmit=ev=>{
+        ev.preventDefault();
+        const f=new FormData(ev.target);
+        send('reviews',{code,rating:Number(f.get('rating')),comment:String(f.get('comment'))},()=>{
+          dialog.close();
+          guestNotice=t('Cảm ơn bạn! Đánh giá sẽ hiển thị sau khi khách sạn duyệt.','Thank you! Your review will appear after approval.');
+          account('tai-khoan');
+        });
+      };
       return;
     }
     if(d.receipt) { printReceipt(d.receipt); return; }
@@ -1405,11 +1696,23 @@
       });
     } else if(form.id==='operations-settings') send('settings',data,()=>saved('Đã lưu cấu hình.'));
     else if(form.id==='new-staff') send('staff',data,()=>saved('Đã tạo tài khoản nhân viên.'));
+    else if(form.id==='new-voucher') {
+      send('vouchers',{code:data.code,type:data.type,value:Number(data.value),minNights:Number(data.minNights||1),
+        maxUses:data.maxUses?Number(data.maxUses):null,expiresAt:data.expiresAt||null},()=>saved('Đã tạo mã '+String(data.code).toUpperCase()+'.'));
+    }
+    else if(form.id==='new-amenity') {
+      send('amenities',{icon:data.icon,titleVi:data.titleVi,titleEn:data.titleEn,descVi:data.descVi,descEn:data.descEn,
+        sortOrder:Number(data.sortOrder||5)},()=>saved('Đã thêm tiện ích '+data.titleVi+'.'));
+    }
+    else if(form.dataset.reviewModerate) {
+      send('reviews/moderate',{id:form.dataset.reviewModerate,status:event.submitter?.value||'APPROVED',reply:data.reply||''},()=>saved('Đã cập nhật đánh giá.'));
+    }
     else if(form.id==='new-room-form') send('rooms',{roomNumber:data.roomNumber,floor:Number(data.floor),typeId:data.typeId},()=>saved('Đã thêm phòng '+data.roomNumber+'.'));
     else if(form.dataset.roomTypeEdit) {
       const images=String(data.images||'').split(',').map(s=>s.trim()).filter(Boolean);
-      send('room-types',{id:form.dataset.roomTypeEdit,name:data.name,price:Number(data.price),capacity:Number(data.capacity),
-        area:Number(data.area),bedLabel:data.bedLabel,description:data.description,images},()=>saved('Đã cập nhật hạng phòng '+data.name+'.'));
+      send('room-types',{id:form.dataset.roomTypeEdit,name:data.name,price:Number(data.price),
+        weekendRate:Number(data.weekendRate||data.price),holidayRate:Number(data.holidayRate||data.price),
+        capacity:Number(data.capacity),area:Number(data.area),bedLabel:data.bedLabel,description:data.description,images},()=>saved('Đã cập nhật hạng phòng '+data.name+'.'));
     }
     else if(form.dataset.rate) send('rates',{type:form.dataset.rate,price:Number(data.price)},()=>saved('Đã lưu giá phòng.'));
   });

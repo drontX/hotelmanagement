@@ -9,6 +9,7 @@ dist/
 **/dist/
 build/
 **/build/
+backend/generated/
 coverage/
 **/coverage/
 .turbo/
@@ -40,6 +41,9 @@ nginx/certs/*
 *.db
 *.db-*
 backend/.owner-setup*
+backend/.mail-preview*
+ui/images/uploads/*
+!ui/images/uploads/.gitkeep
 *.log
 npm-debug.log*
 

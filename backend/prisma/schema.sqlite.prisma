@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/prisma"
 }
 
 datasource db {
@@ -49,11 +50,16 @@ model Hotel {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
-  roomTypes    RoomType[]
-  rooms        Room[]
-  bookings     Booking[]
-  staff        Staff[]
-  channelSyncs ChannelSync[]
+  roomTypes       RoomType[]
+  rooms           Room[]
+  bookings        Booking[]
+  staff           Staff[]
+  channelSyncs    ChannelSync[]
+  vouchers        Voucher[]
+  reviews         Review[]
+  amenities       Amenity[]
+  contactMessages ContactMessage[]
+  activityLogs    ActivityLog[]
 }
 
 model RoomType {
@@ -139,11 +145,15 @@ model Booking {
   cancellationFee     Float                @default(0)
   paymentType         String               @default("FULL")
   notes               String?
+  voucherId           String?
+  voucher             Voucher?             @relation(fields: [voucherId], references: [id], onDelete: SetNull)
+  voucherCode         String?
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
   payments            Payment[]
   invoice             Invoice?
+  review              Review?
   housekeepingReports HousekeepingReport[]
 
   @@index([hotelId, status])
@@ -261,6 +271,90 @@ model PointHistory {
   description String
   bookingId   String?
   createdAt   DateTime @default(now())
+}
+
+model Voucher {
+  id         String    @id @default(uuid())
+  hotelId    String
+  hotel      Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  code       String
+  type       String    @default("percent")
+  value      Float
+  label      String
+  minNights  Int       @default(1)
+  maxUses    Int?
+  usedCount  Int       @default(0)
+  startsAt   DateTime?
+  expiresAt  DateTime?
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  bookings   Booking[]
+
+  @@unique([hotelId, code])
+}
+
+model Review {
+  id         String   @id @default(uuid())
+  hotelId    String
+  hotel      Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  bookingId  String?  @unique
+  booking    Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  userId     String?
+  roomTypeId String?
+  guestName  String
+  rating     Int
+  comment    String
+  status     String   @default("PENDING")
+  reply      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([hotelId, status])
+}
+
+model Amenity {
+  id         String   @id @default(uuid())
+  hotelId    String
+  hotel      Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  icon       String
+  titleVi    String
+  titleEn    String
+  descVi     String
+  descEn     String
+  sortOrder  Int      @default(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model ContactMessage {
+  id        String   @id @default(uuid())
+  hotelId   String
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  name      String
+  email     String
+  phone     String?
+  message   String
+  status    String   @default("NEW")
+  createdAt DateTime @default(now())
+
+  @@index([hotelId, status])
+}
+
+model ActivityLog {
+  id        String   @id @default(uuid())
+  hotelId   String
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  userId    String?
+  actorName String?
+  action    String
+  target    String?
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([hotelId, createdAt])
 }
 
 model WebSession {
